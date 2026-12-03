@@ -116,6 +116,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .pr-review
           persist-credentials: false
+      # Crew's image has no node on the PATH.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
       - id: start
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -169,6 +173,13 @@ jobs:
             echo "Config at $(git -C .pr-review-config rev-parse HEAD)"
             mv .pr-review-config "$RUNNER_TEMP/pr-review/config"
           fi
+      # Crew's image has no node on the PATH. Set up before the pull
+      # request is checked out, and without a cache, so nothing here reads
+      # its package.json.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.start.outputs.head-sha }}
@@ -232,6 +243,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .pr-review
           persist-credentials: false
+      # Crew's image has no node on the PATH.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pr-review-context
