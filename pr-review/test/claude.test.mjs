@@ -1,0 +1,128 @@
+// lib/claude.mjs with a stub claude that logs its arguments, stdin and
+// environment, and answers with STUB_REPLY.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runClaude, leaks } from "../lib/claude.mjs";
+
+const STUB = `#!/usr/bin/env bash
+{
+  printf 'ARG %s\\n' "$@"
+  printf 'STDIN %s\\n' "$(cat)"
+  env | grep -E '^(GITHUB_TOKEN|GH_TOKEN|ACTIONS_RUNTIME_TOKEN|INPUT_[A-Z]+|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)=' | sed 's/^/ENV /'
+  env | grep -E '^GIT_CONFIG_' | sort | sed 's/^/GIT /'
+  git config --get safe.bareRepository | sed 's/^/GITCFG /'
+} > "$STUB_LOG"
+if [ -n "\${STUB_SLEEP:-}" ]; then sleep "$STUB_SLEEP"; fi
+printf '%s' "$STUB_REPLY"
+`;
+
+function setup(reply) {
+  const dir = mkdtempSync(join(tmpdir(), "pr-review-claude-"));
+  const bin = join(dir, "claude");
+  writeFileSync(bin, STUB);
+  chmodSync(bin, 0o755);
+  const log = join(dir, "log");
+  const env = {
+    PATH: process.env.PATH,
+    STUB_LOG: log,
+    STUB_REPLY: JSON.stringify(reply),
+    GITHUB_TOKEN: "ghs_job",
+    GH_TOKEN: "ghs_gh",
+    ACTIONS_RUNTIME_TOKEN: "runtime",
+    INPUT_TOKEN: "input",
+    CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-secret",
+    ANTHROPIC_API_KEY: "",
+  };
+  return { dir, bin, log, env };
+}
+
+const ok = { type: "result", subtype: "success", structured_output: { summary: "Fine.", findings: [] }, total_cost_usd: 1.25, num_turns: 9 };
+
+const run = (s, over = {}) =>
+  runClaude({ bin: s.bin, cwd: s.dir, inputDir: "/tmp/input", systemFile: "/tmp/system.md", prompt: "Review pull request #7", schema: { type: "object" }, model: "", effort: "medium", maxTurns: 40, maxBudget: 8, timeoutMs: 10_000, env: s.env, ...over });
+
+const logged = (s) => readFileSync(s.log, "utf8");
+const args = (s) => logged(s).split("\n").filter((l) => l.startsWith("ARG ")).map((l) => l.slice(4));
+
+test("returns the structured output with what the run cost", async () => {
+  const s = setup(ok);
+  const out = await run(s);
+  assert.deepEqual(out.output, { summary: "Fine.", findings: [] });
+  assert.equal(out.cost, 1.25);
+  assert.equal(out.turns, 9);
+});
+
+test("runs read-only: only the read tools, no MCP servers, no hooks, no reads outside its directories", async () => {
+  const s = setup(ok);
+  await run(s, { model: "claude-opus-5-5" });
+  const a = args(s);
+  const after = (flag) => a[a.indexOf(flag) + 1];
+
+  assert.ok(a.includes("-p"));
+  assert.equal(after("--permission-mode"), "dontAsk");
+  assert.deepEqual(after("--tools").split(",").sort(), ["Agent", "Glob", "Grep", "Read", "Skill"]);
+  // A bare Read, Grep or Glob allow would approve reads anywhere on disk.
+  assert.deepEqual(a.slice(a.indexOf("--allowedTools") + 1, a.indexOf("--allowedTools") + 3), ["Agent", "Skill"]);
+  assert.ok(!a.includes("Read") && !a.includes("Bash"));
+  assert.equal(after("--add-dir"), "/tmp/input");
+  assert.ok(a.includes("--strict-mcp-config"));
+  assert.deepEqual(JSON.parse(after("--settings")), { disableAllHooks: true, permissions: { blockReadsOutsideWorkingDirectories: true } });
+  assert.equal(after("--output-format"), "json");
+  assert.deepEqual(JSON.parse(after("--json-schema")), { type: "object" });
+  assert.equal(after("--append-system-prompt-file"), "/tmp/system.md");
+  assert.equal(after("--max-turns"), "40");
+  assert.equal(after("--max-budget-usd"), "8");
+  assert.equal(after("--model"), "claude-opus-5-5");
+  assert.equal(after("--effort"), "medium");
+  assert.match(logged(s), /^STDIN Review pull request #7$/m);
+});
+
+test("leaves --model out when it's empty, so Claude Code's default applies", async () => {
+  const s = setup(ok);
+  await run(s, { model: "", effort: "" });
+  assert.ok(!args(s).includes("--model"));
+  assert.ok(!args(s).includes("--effort"));
+});
+
+test("Claude's environment has its own credential and no GitHub or Actions tokens", async () => {
+  const s = setup(ok);
+  await run(s);
+  const env = logged(s).split("\n").filter((l) => l.startsWith("ENV "));
+  assert.deepEqual(env, ["ENV CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-secret"]);
+});
+
+test("a run with no structured output fails and says why", async () => {
+  const s = setup({ type: "result", subtype: "error_max_budget_usd", total_cost_usd: 8.1, num_turns: 30 });
+  await assert.rejects(run(s), /error_max_budget_usd/);
+});
+
+test("unreadable output fails without repeating it anywhere, since comments and public logs only mask exact secrets", async () => {
+  const s = setup(ok);
+  s.env.STUB_REPLY = "not json, maybe a secret";
+  const logged = [];
+  await assert.rejects(run(s, { log: (line) => logged.push(line) }), (e) => /isn't JSON/.test(e.message) && !e.message.includes("maybe a secret"));
+  assert.ok(!logged.join("\n").includes("maybe a secret"));
+});
+
+test("a run past its time is killed", async () => {
+  const s = setup(ok);
+  s.env.STUB_SLEEP = "5";
+  await assert.rejects(run(s, { timeoutMs: 300 }), /timed out/);
+});
+
+test("leaks finds a secret anywhere in the output, and ignores empty or short ones", () => {
+  const output = { summary: "x", findings: [{ body: "the token is sk-ant-oat-secret" }] };
+  assert.equal(leaks(output, ["sk-ant-oat-secret"]), true);
+  assert.equal(leaks(output, ["", "x", undefined]), false);
+  assert.equal(leaks(output, ["another-long-secret"]), false);
+});
+
+test("git, for Claude and anything it starts, refuses a bare repository the pull request could plant", async () => {
+  const s = setup(ok);
+  await run(s);
+  assert.match(logged(s), /^GITCFG explicit$/m);
+});
