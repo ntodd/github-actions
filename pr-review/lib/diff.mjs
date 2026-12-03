@@ -18,8 +18,10 @@ const newPath = (header) => {
   return path === "/dev/null" ? null : path.replace(/^b\//, "");
 };
 
-export function commentableLines(diff) {
-  const map = new Map();
+// Calls each(text, path, line) for every line of the diff. line is the
+// line's number in the new file for a context or added line, and null for
+// everything else: headers, removed lines, "\ No newline".
+function walk(diff, each) {
   let path = null;
   let oldLeft = 0;
   let newLeft = 0;
@@ -28,13 +30,17 @@ export function commentableLines(diff) {
   for (const text of diff.split("\n")) {
     if (oldLeft > 0 || newLeft > 0) {
       const c = text[0];
-      if (c === "\\") continue;
+      if (c === "\\") {
+        each(text, path, null);
+        continue;
+      }
       if (c === "-") {
         oldLeft--;
+        each(text, path, null);
         continue;
       }
       if (c === "+" || c === " " || text === "") {
-        if (path) map.get(path).add(line);
+        each(text, path, line);
         line++;
         newLeft--;
         if (c !== "+") oldLeft--;
@@ -48,7 +54,6 @@ export function commentableLines(diff) {
       path = null;
     } else if (text.startsWith("+++ ")) {
       path = newPath(text);
-      if (path && !map.has(path)) map.set(path, new Set());
     } else {
       const m = HUNK.exec(text);
       if (m) {
@@ -57,8 +62,31 @@ export function commentableLines(diff) {
         newLeft = m[3] === undefined ? 1 : Number(m[3]);
       }
     }
+    each(text, path, null, true);
   }
+}
 
-  for (const [p, set] of map) if (set.size === 0) map.delete(p);
+export function commentableLines(diff) {
+  const map = new Map();
+  walk(diff, (_, path, line) => {
+    if (!path || line === null) return;
+    if (!map.has(path)) map.set(path, new Set());
+    map.get(path).add(line);
+  });
   return map;
 }
+
+// The diff as Claude reads it. Read numbers the lines of the diff file
+// itself, and those numbers are easy to mistake for the code's, so each
+// line in a hunk starts with its line number in the head commit's file.
+export function numberLines(diff) {
+  if (!diff) return "";
+  const out = [NOTE];
+  walk(diff, (text, _, line, header) => {
+    out.push(header ? text : `${line === null ? "" : line}`.padStart(5) + " " + text);
+  });
+  return out.join("\n");
+}
+
+const NOTE =
+  "# Each line in a hunk starts with its line number in the head commit's version of the file. Removed lines have none. Use these numbers for findings, not this file's own line numbers.";

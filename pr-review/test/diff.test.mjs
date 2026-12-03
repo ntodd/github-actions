@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { commentableLines } from "../lib/diff.mjs";
+import { commentableLines, numberLines } from "../lib/diff.mjs";
 
 const lines = (map, path) => [...(map.get(path) ?? [])].sort((a, b) => a - b);
 
@@ -105,4 +105,66 @@ Binary files a/logo.png and b/logo.png differ
 `;
   assert.equal(commentableLines(diff).size, 0);
   assert.equal(commentableLines("").size, 0);
+});
+
+test("numberLines puts each new-side line's number in the head file in front of it", () => {
+  const diff = `diff --git a/lib/a.ex b/lib/a.ex
+index 1111111..2222222 100644
+--- a/lib/a.ex
++++ b/lib/a.ex
+@@ -10,3 +10,4 @@ defmodule A do
+   def one, do: 1
+-  def two, do: 2
++  def two, do: :two
++  def three, do: 3
+   def four, do: 4
+\\ No newline at end of file
+diff --git a/new.txt b/new.txt
+new file mode 100644
+--- /dev/null
++++ b/new.txt
+@@ -0,0 +1,2 @@
++first
++second
+diff --git a/old.txt b/old.txt
+deleted file mode 100644
+--- a/old.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-gone
+`;
+  const [note, ...rest] = numberLines(diff).split("\n");
+  assert.match(note, /^# .*line number/);
+  assert.equal(
+    rest.join("\n"),
+    `diff --git a/lib/a.ex b/lib/a.ex
+index 1111111..2222222 100644
+--- a/lib/a.ex
++++ b/lib/a.ex
+@@ -10,3 +10,4 @@ defmodule A do
+   10    def one, do: 1
+      -  def two, do: 2
+   11 +  def two, do: :two
+   12 +  def three, do: 3
+   13    def four, do: 4
+\\ No newline at end of file
+diff --git a/new.txt b/new.txt
+new file mode 100644
+--- /dev/null
++++ b/new.txt
+@@ -0,0 +1,2 @@
+    1 +first
+    2 +second
+diff --git a/old.txt b/old.txt
+deleted file mode 100644
+--- a/old.txt
++++ /dev/null
+@@ -1 +0,0 @@
+      -gone
+`,
+  );
+});
+
+test("numberLines leaves an empty diff empty", () => {
+  assert.equal(numberLines(""), "");
 });

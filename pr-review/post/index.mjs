@@ -23,7 +23,7 @@ main(async () => {
     since,
     result: result ? JSON.parse(result) : null,
     error: readIf(join(dir, "error.txt")).trim(),
-    diff: readIf(join(dir, "input", "pr.diff")),
+    diff: readIf(join(dir, "pr.diff")),
     maxNits: number("PR_REVIEW_MAX_NITS", 5),
     maxFindings: number("PR_REVIEW_MAX_FINDINGS", 15),
     runUrl: env("PR_REVIEW_RUN_URL"),
