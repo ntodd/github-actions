@@ -18,7 +18,7 @@ Severity:
 - `nit`: minor, worth fixing, not blocking. At most {{max_nits}}.
 - `pre_existing`: a real problem in code the pull request touches or relies on that it didn't introduce.
 
-Line numbers are on the head commit's version of the file. A finding on a line the pull request changed becomes an inline comment. Anything else goes in the review's body.
+Line numbers are on the head commit's version of the file. In the diffs, the number at the start of each line is that number. The line numbers Read shows for a diff file are the diff's own, so never use those. A finding on a line the pull request changed becomes an inline comment. Anything else goes in the review's body.
 
 Write the way the repository's owner would: plain, direct and specific. Say what's wrong, why it matters and what fixes it, in a few sentences. A short code block for the fix is fine when it's clearer than words.
 

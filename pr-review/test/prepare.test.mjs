@@ -121,6 +121,10 @@ test("the diff is from the merge base, not from main's tip, and the commits are 
   assert.equal(p.head, f.head);
   const diff = read(p.inputDir, "pr.diff");
   assert.match(diff, /\+TWO/);
+  // Claude's copy carries the head file's line numbers. The post job's is
+  // the plain diff.
+  assert.match(diff, /^ +\d+ \+TWO$/m);
+  assert.match(read(join(f.root, "out"), "pr.diff"), /^\+TWO$/m);
   assert.doesNotMatch(diff, /later\.ex/);
   const commits = read(p.inputDir, "commits.txt");
   assert.match(commits, /Change a/);
@@ -145,7 +149,7 @@ test("a re-review gets what changed since, limited to the pull request's files",
 
   const p = run(f, { context: context(f, { since: f.since, pr: { ...context(f).pr, headSha: head } }) });
   const since = read(p.inputDir, "since.diff");
-  assert.match(since, /\+four/);
+  assert.match(since, /^ +\d+ \+four$/m);
   assert.doesNotMatch(since, /later\.ex/);
 });
 

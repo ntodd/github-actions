@@ -1,6 +1,6 @@
 // The review job: readies the checkout, sets up ~/.claude from the config
 // repo, runs Claude, and writes result.json (or error.txt) and
-// input/pr.diff for the post job. Its environment holds the Claude credential and no
+// pr.diff for the post job. Its environment holds the Claude credential and no
 // GitHub token.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

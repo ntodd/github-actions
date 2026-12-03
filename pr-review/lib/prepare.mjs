@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { numberLines } from "./diff.mjs";
 import { fill } from "./prompt.mjs";
 
 const PROMPTS = join(dirname(fileURLToPath(import.meta.url)), "..", "prompts");
@@ -90,12 +91,16 @@ export function prepare({ cwd, context, configDir, configName, outDir, maxNits =
 
   const inputDir = join(outDir, "input");
   mkdirSync(inputDir, { recursive: true });
-  writeFileSync(join(inputDir, "pr.diff"), git(cwd, [...DIFF, mergeBase, head]));
+  // Claude's copy has the head file's line numbers in it. The post job
+  // reads the plain one to see which lines take an inline comment.
+  const diff = git(cwd, [...DIFF, mergeBase, head]);
+  writeFileSync(join(outDir, "pr.diff"), diff);
+  writeFileSync(join(inputDir, "pr.diff"), numberLines(diff));
   writeFileSync(join(inputDir, "commits.txt"), git(cwd, ["log", "--no-merges", "--format=commit %H%n%n%B", `${mergeBase}..${head}`]));
   if (since) {
     const files = git(cwd, ["diff", "--name-only", "-z", mergeBase, head]).split("\0").filter(Boolean);
-    const diff = files.length ? git(cwd, [...DIFF, since, head, "--", ...files.map((f) => `:(literal)${f}`)]) : "";
-    writeFileSync(join(inputDir, "since.diff"), diff);
+    const sinceDiff = files.length ? git(cwd, [...DIFF, since, head, "--", ...files.map((f) => `:(literal)${f}`)]) : "";
+    writeFileSync(join(inputDir, "since.diff"), numberLines(sinceDiff));
   }
 
   const layers = [fill(readFileSync(join(PROMPTS, "system.md"), "utf8"), { max_nits: maxNits })];

@@ -90,13 +90,14 @@ function setup(reply) {
 const run = (s) => spawnSync(process.execPath, [script], { cwd: s.work, env: s.env, encoding: "utf8" });
 const answer = (output) => ({ type: "result", subtype: "success", structured_output: output, total_cost_usd: 0.5, num_turns: 3 });
 
-test("writes result.json and the pull request's diff, with Claude set up from the config", () => {
+test("writes result.json and the pull request's diff, numbered for Claude and plain for post, with Claude set up from the config", () => {
   const s = setup(answer({ summary: "ok", findings: [] }));
   const r = run(s);
   assert.equal(r.status, 0, r.stdout + r.stderr);
 
   assert.deepEqual(JSON.parse(readFileSync(join(s.out, "result.json"), "utf8")), { summary: "ok", findings: [] });
-  assert.match(readFileSync(join(s.out, "input", "pr.diff"), "utf8"), /\+two/);
+  assert.match(readFileSync(join(s.out, "input", "pr.diff"), "utf8"), /^ +\d+ \+two$/m);
+  assert.match(readFileSync(join(s.out, "pr.diff"), "utf8"), /^\+two$/m);
   const args = readFileSync(join(s.root, "args"), "utf8").split("\n");
   assert.equal(args[args.indexOf("--add-dir") + 1], join(s.out, "input"));
   assert.match(readFileSync(join(s.root, "stdin"), "utf8"), /pull request #3/);
