@@ -1,0 +1,37 @@
+name: PR review caller
+
+# Add the request-review label to a pull request, and Claude reviews it
+# and takes the label off. Add it again for another review. See
+# pr-review/README.md.
+#
+# This repo's own caller. It's pinned to a commit on main, never ./ or
+# @main, so a pull request that changes pr-review is reviewed by the
+# version already merged and not by its own copy, which would get the
+# Claude credential. Bump the SHA after a pr-review change merges.
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  review:
+    # Keeps other labels, other people and forks from booting a runner,
+    # or from taking a trusted request's place in the queue.
+    if: >-
+      github.event.label.name == 'request-review' &&
+      contains(fromJSON('["ntodd"]'), github.event.sender.login) &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    # One review at a time per pull request. A request made during a
+    # review waits for it instead of cancelling it.
+    concurrency:
+      group: pr-review-${{ github.event.pull_request.number }}
+    uses: ntodd/github-actions/.github/workflows/pr-review.yml@909e0a0961fc847f1b909dfe5bfd8249c7a4eda5
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      trusted-users: ntodd
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
