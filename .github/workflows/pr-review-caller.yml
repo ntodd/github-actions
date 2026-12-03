@@ -27,7 +27,7 @@ jobs:
     # review waits for it instead of cancelling it.
     concurrency:
       group: pr-review-${{ github.event.pull_request.number }}
-    uses: ntodd/github-actions/.github/workflows/pr-review.yml@909e0a0961fc847f1b909dfe5bfd8249c7a4eda5
+    uses: ntodd/github-actions/.github/workflows/pr-review.yml@56a9ac6d1bfc39ff87ffa3f1bda7420734d8c524
     permissions:
       contents: read
       pull-requests: write
