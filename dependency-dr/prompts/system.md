@@ -72,6 +72,8 @@ A finding names the package, the path under `new/`, the line when there is one, 
 
 `unread` lists the changed files that can run and that you didn't read or couldn't: binary, minified, too large, out of budget. Give the reason for each. The pull request shows this list as is, so be exact. An empty list says you read every changed file that can run.
 
+The workflow records every file you and your subagents open with Read, and which lines. The report shows, for each package, how many changed files were read in full, counted from that record. A search with Grep doesn't count as reading a file. Make `unread` agree with what you opened.
+
 ## Compatibility
 
 Separately from the verdict: will the update break the repository? Find how the repository uses the dependency being updated. Check the diff and the changelog for removed or changed functions, changed defaults, deprecations, and a higher minimum Elixir, OTP or Node version.

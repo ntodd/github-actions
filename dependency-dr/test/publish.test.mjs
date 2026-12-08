@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runPublish } from "../lib/publish.mjs";
-import { commitMessage, issueBody, prBody, title } from "../lib/report.mjs";
+import { commitMessage, fetchSummary, issueBody, prBody, reviewSummary, title } from "../lib/report.mjs";
 import { marker, parseMarker } from "../lib/marker.mjs";
 
 const DIGEST = "d".repeat(64);
@@ -235,4 +235,48 @@ test("a dry run writes nothing and reports what it would have", async () => {
   assert.match(out.report, /Would open a pull request: Bump plug from 1\.14\.2 to 1\.20\.4/);
   assert.match(out.report, /Would open an issue: dependency-dr flagged jason/);
   assert.match(out.report, /### Vetting/);
+});
+
+const COVERAGE = [
+  { name: "mime", from: null, version: "2.0.7", counts: { total: 9, full: 9, part: 0, none: 0, unreadable: 0 }, files: [] },
+  { name: "plug", from: "1.14.2", version: "1.20.4", counts: { total: 4, full: 2, part: 1, none: 1, unreadable: 0 }, files: [{ path: "lib/plug/conn.ex", status: "M", kind: "text", read: "part" }, { path: "priv/static/app.min.js", status: "A", kind: "minified", read: "none" }] },
+];
+
+test("the pull request and the issue show what Claude opened, measured from its run", () => {
+  const body = prBody({ update: update(), result: result({ coverage: COVERAGE }), runUrl: RUN });
+  assert.match(body, /\*\*What Claude opened\*\*\n\n11 of 13 changed files read in full, 1 partly, 1 not opened\. This is counted from the files its run read, not taken from its answer\./);
+  assert.match(body, /\| `plug` 1\.14\.2 → 1\.20\.4 \| 4 \| 2 \| 1 \| 1 \| 0 \|/);
+  assert.match(body, /- `plug` `priv\/static\/app\.min\.js`: not opened/);
+  // It comes before Claude's own account of what it left.
+  assert.ok(body.indexOf("**What Claude opened**") < body.indexOf("**Not read**"));
+
+  const flagged = issueBody({ update: update(), result: result({ coverage: COVERAGE, review: review({ verdict: "flag" }) }), runUrl: RUN });
+  assert.match(flagged, /### What Claude opened\n\n11 of 13 changed files read in full/);
+});
+
+test("a result with no measurement says nothing about what was opened", () => {
+  assert.ok(!prBody({ update: update(), result: result(), runUrl: RUN }).includes("What Claude opened"));
+  assert.ok(!issueBody({ update: update(), result: result({ review: null, packages: [] }), runUrl: RUN }).includes("What Claude opened"));
+});
+
+test("the review job's summary names every package the update moves, before Claude runs", () => {
+  const prepared = { readable: true, signals: [{ level: "warn", code: "links", package: "plug", text: "plug 1.20.4's archive has 1 entry that wasn't unpacked." }], packages: result().packages };
+  const text = fetchSummary({ update: update(), prepared });
+  assert.match(text, /^### `plug` 1\.14\.2 → 1\.20\.4\n\nThis update moves 3 packages in the lockfile\. Each one was downloaded from the registry, checked against the lockfile's checksum and unpacked for Claude to read\./);
+  assert.match(text, /\| `plug` \| 1\.14\.2 \| 1\.20\.4 \| 3 \| 1 \| 0 \|/);
+  assert.match(text, /\| `plug_crypto` \| 1\.2\.5 \| 2\.2\.1 \| 2 \| 0 \| 0 \|/);
+  assert.match(text, /\| `mime` \| new \| 2\.0\.7 \| 0 \| 9 \| 0 \|/);
+  assert.match(text, /- warn: mime 2\.0\.7 is new to the lockfile/);
+  assert.match(text, /- warn: plug 1\.20\.4's archive has 1 entry/);
+});
+
+test("when a package couldn't be read, the summary says Claude didn't run", () => {
+  const prepared = { readable: false, signals: [{ level: "block", code: "tarball-mismatch", package: "plug", text: "The tarball isn't the one the lockfile names." }], packages: [] };
+  assert.match(fetchSummary({ update: update(), prepared }), /Claude wasn't run: a package couldn't be checked or unpacked, so the update is flagged\./);
+});
+
+test("the review job's summary ends with the verdict and what was opened", () => {
+  const text = reviewSummary({ update: update(), verdict: "pass", review: review(), cost: 0.257, turns: 10, coverage: COVERAGE });
+  assert.match(text, /^\*\*pass\*\*: 1 finding, 10 turns, \$0\.26\.\n\nWhat Claude opened: 11 of 13 changed files read in full, 1 partly, 1 not opened\./);
+  assert.match(text, /\| `mime` 2\.0\.7 \(new\) \| 9 \| 9 \| 0 \| 0 \| 0 \|/);
 });

@@ -4,6 +4,7 @@
 // cleaned on the way in: no mentions, no links to this repo's issues, no
 // markers.
 
+import { coverageSummary, coverageTable } from "./coverage.mjs";
 import { ANY_MARKER, marker } from "./marker.mjs";
 
 const LIMIT = 60_000;
@@ -74,6 +75,9 @@ const footer = (update, result, runUrl) => {
   return `[The run](${runUrl})${cost}.\n\n${marker(update)}`;
 };
 
+// How much of the update Claude read, from lib/coverage.mjs.
+const opened = (list) => `${coverageSummary(list)}. This is counted from the files its run read, not taken from its answer. A file counts as read in full when every line of it, or of its part of the diff, came back from a read.\n\n${coverageTable(list)}`;
+
 export function prBody({ update, result, runUrl }) {
   const r = result.review;
   const signals = [...update.signals, ...(result.signals ?? [])];
@@ -83,6 +87,7 @@ export function prBody({ update, result, runUrl }) {
     parts.push("### Vetting", `**Passed.** ${clean(r.summary)}`);
     parts.push("Claude read each package as published: the old and new tarballs from the registry, checked against the lockfile's checksums and compared. A pass means it found nothing that shouldn't run. It's a careful read and no guarantee.");
     if (signals.length) parts.push("**From the registry's records**", signals.map((s) => `- ${s.text}`).join("\n"));
+    if (result.coverage?.length) parts.push("**What Claude opened**", opened(result.coverage));
     if (r.findings.length) parts.push("**Notes**", r.findings.map((f) => `- ${located(f)}: **${sentence(clean(f.title, 200))}** ${clean(f.body)}`).join("\n"));
     if (r.unread?.length) parts.push("**Not read**", r.unread.map((u) => `- ${code(u.package)} ${code(u.path)}: ${clean(u.reason, 300)}`).join("\n"));
 
@@ -105,6 +110,7 @@ export function issueBody({ update, result, runUrl }) {
     const ordered = ["malicious", "suspicious", "note"].flatMap((s) => findings.filter((f) => (SEVERITY[f.severity] ? f.severity : "suspicious") === s));
     if (ordered.length) parts.push("### Findings", ...ordered.map((f) => `**${SEVERITY[f.severity] ?? "Suspicious"}** in ${located(f).replace("` `", "`, `")}: ${clean(f.title, 200)}\n\n${clean(f.body)}`));
     if (signals.length) parts.push("### From the registry's records", signals.map((s) => `- ${s.level === "block" ? "**Blocks:** " : ""}${s.text}`).join("\n"));
+    if (r && result.coverage?.length) parts.push("### What Claude opened", opened(result.coverage));
     if (r?.unread?.length) parts.push("### Not read", r.unread.map((u) => `- ${code(u.package)} ${code(u.path)}: ${clean(u.reason, 300)}`).join("\n"));
 
     parts.push("### Packages", packageTable(update));
@@ -117,4 +123,32 @@ export function issueBody({ update, result, runUrl }) {
     );
     return parts.join("\n\n");
   });
+}
+
+// The review job's summary has two parts. This one is written before
+// Claude runs, so the run page shows every package the update moves and
+// not only the dependency the job is named for.
+export function fetchSummary({ update, prepared }) {
+  const signals = [...update.signals, ...prepared.signals];
+  const moved = update.units.length;
+  const parts = [`### \`${update.name}\` ${update.from} → ${update.to}`];
+  if (!prepared.readable) {
+    parts.push("Claude wasn't run: a package couldn't be checked or unpacked, so the update is flagged.");
+  } else {
+    parts.push(`This update moves ${moved} package${moved === 1 ? "" : "s"} in the lockfile. Each one was downloaded from the registry, checked against the lockfile's checksum and unpacked for Claude to read.`);
+  }
+  if (prepared.packages.length) {
+    const rows = prepared.packages.map((p) => `| \`${p.name}\` | ${p.from?.version ?? "new"} | ${p.to.version} | ${p.stats.changed} | ${p.stats.added} | ${p.stats.removed} |`);
+    parts.push(["| Package | From | To | Files changed | Added | Deleted |", "|---|---|---|---|---|---|", ...rows].join("\n"));
+  }
+  if (signals.length) parts.push(signals.map((s) => `- ${s.level}: ${s.text}`).join("\n"));
+  return parts.join("\n\n");
+}
+
+// And this one after: the verdict, and what Claude opened on the way to it.
+export function reviewSummary({ verdict, review, cost, turns, coverage }) {
+  const n = review.findings?.length ?? 0;
+  const parts = [`**${verdict}**: ${n} finding${n === 1 ? "" : "s"}, ${turns} turns, $${cost.toFixed(2)}.`];
+  if (coverage?.length) parts.push(`What Claude opened: ${coverageSummary(coverage)}.`, coverageTable(coverage));
+  return parts.join("\n\n");
 }
