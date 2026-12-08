@@ -75,7 +75,8 @@ updates to vet fails.
 GitHub App does, and its pull requests start CI like anyone's. The App
 from [agent-ready](../agent-ready) works as it is: it can write contents,
 pull requests and issues, and its sweep leaves dependency-dr's pull requests
-alone since they close no issue. Without an App, the job's own token opens
+alone since they close no issue. It needs one more permission, *Members:
+Read-only*, only if `reviewers` names a team. Without an App, the job's own token opens
 them. GitHub starts no workflows for that token's pull requests, so CI
 won't run until you close and reopen one, and the repo needs *Allow GitHub
 Actions to create and approve pull requests* turned on.
@@ -134,13 +135,48 @@ it. One per dependency, on `dependency-dr/<ecosystem>/<name>`, labeled
 **An issue** labeled `dependency-dr` when the update is flagged, with the
 findings by file and line. No branch is pushed, so nothing installs it.
 
+**Reviewers and auto-merge**, if you ask for them:
+
+```yaml
+    with:
+      ecosystem: mix
+      reviewers: my-org/senior-devs, alice
+      auto-merge: squash
+```
+
+`reviewers` asks those people for a review of each new pull request. A
+login is a user and `org/team` is a team in the repo's organization.
+`auto-merge` turns auto-merge on with that method, so the pull request
+merges by itself once the base branch's rules are met. Issues get neither.
+
+- **A team needs the App.** Set `app-id`, and give the App the
+  organization permission *Members: Read-only*. Without it GitHub won't
+  let the App see the team. The job's own token can't see an
+  organization's teams at all, so it can only ask users.
+- **The repo has to allow auto-merge** (Settings → General). GitHub also
+  refuses it for a pull request with nothing left to wait for, so a base
+  branch with no required review or check gets no auto-merge.
+- **Auto-merge waits for what the rules require and nothing more.** If
+  they require checks and no review, an update merges on Claude's pass
+  alone.
+- **A request or auto-merge that fails is a warning** in the publish
+  job's log. The pull request is still opened.
+- **Without the App, the merge starts no workflows.** A merge that
+  auto-merge makes for the job's token doesn't trigger `push` workflows
+  on the base branch, like anything else that token does.
+
 After that:
 
 - **A newer version comes out:** the open pull request is updated in
-  place after a fresh review.
+  place after a fresh review. Its approvals are dismissed before the new
+  version is pushed, since they were given to other code and GitHub only
+  drops them on a push if the repo is set to. Then the reviewers are
+  asked again and auto-merge is turned on again. If an approval can't be
+  dismissed, the new version isn't pushed and the run fails.
 - **The base moves and the pull request conflicts:** the next run puts
   its branch back on top. The changes are the same ones that were
-  reviewed, so there's no new review.
+  reviewed, so there's no new review, and approvals and auto-merge stay
+  as they are.
 - **You close the pull request:** that version is skipped. The next one
   gets a new pull request.
 - **An update was flagged:** its issue, open or closed, keeps that exact
@@ -166,6 +202,8 @@ it has already looked at.
 | `max-open-prs` | `5` | The most dependency-dr pull requests open at once, for this ecosystem and directory. A run reviews only as many new updates as there's room for. |
 | `label` | `dependencies` | On the pull requests. |
 | `flag-label` | `dependency-dr` | On the issues. |
+| `reviewers` | | Who to ask for a review of each pull request, comma or space separated: `alice`, `my-org/team`. A team needs `app-id` and an App with *Members: Read-only*. |
+| `auto-merge` | | `merge`, `squash` or `rebase` turns on auto-merge with that method. Empty leaves it off. |
 | `model` | `opus` | Empty uses Claude Code's default. |
 | `effort` | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. |
 | `claude-version` | `stable` | The Claude Code version to install, 2.1.257 or newer. |

@@ -1,14 +1,14 @@
-// The GitHub REST calls dependency-dr makes, over fetch, so it needs no npm
-// install.
+// The GitHub calls dependency-dr makes, over fetch, so it needs no npm
+// install. All REST but one.
 
 const LABELS = {
   dependencies: { color: "0366d6", description: "Updates a dependency" },
   "dependency-dr": { color: "d93f0b", description: "A dependency update dependency-dr wouldn't pass" },
 };
 
-export function client({ token, repo, apiUrl = "https://api.github.com", fetch = globalThis.fetch }) {
-  async function request(method, path, body) {
-    const res = await fetch(`${apiUrl}${path}`, {
+export function client({ token, repo, apiUrl = "https://api.github.com", graphqlUrl = `${apiUrl}/graphql`, fetch = globalThis.fetch }) {
+  async function send(method, url, body) {
+    const res = await fetch(url, {
       method,
       headers: {
         authorization: `Bearer ${token}`,
@@ -26,12 +26,26 @@ export function client({ token, repo, apiUrl = "https://api.github.com", fetch =
     } catch {
       data = { message: text };
     }
+    return { res, data };
+  }
+
+  async function request(method, path, body) {
+    const { res, data } = await send(method, `${apiUrl}${path}`, body);
     if (!res.ok) {
       const err = new Error(`GitHub ${res.status} on ${method} ${path.split("?")[0]}: ${data?.message ?? "no message"}`);
       err.status = res.status;
       throw err;
     }
     return data;
+  }
+
+  // GraphQL answers 200 to a mutation it refuses, with the reason in `errors`.
+  async function graphql(query, variables) {
+    const { res, data } = await send("POST", graphqlUrl, { query, variables });
+    if (res.ok && !data?.errors?.length) return data?.data;
+    const err = new Error(`GitHub ${res.status} on GraphQL: ${data?.errors?.map((e) => e.message).join(" ") || data?.message || "no message"}`);
+    err.status = res.status;
+    throw err;
   }
 
   async function all(path, query = {}) {
@@ -50,6 +64,14 @@ export function client({ token, repo, apiUrl = "https://api.github.com", fetch =
     getPull: (number) => request("GET", `${r}/pulls/${number}`),
     createPull: ({ title, head, base, body }) => request("POST", `${r}/pulls`, { title, head, base, body }),
     updatePull: (number, { title, body }) => request("PATCH", `${r}/pulls/${number}`, { title, body }),
+
+    // Teams go by slug, and have to be in the repo's organization.
+    requestReviewers: (number, { users, teams }) => request("POST", `${r}/pulls/${number}/requested_reviewers`, { reviewers: users, team_reviewers: teams }),
+    reviews: (number) => all(`${r}/pulls/${number}/reviews`),
+    dismissReview: (number, id, message) => request("PUT", `${r}/pulls/${number}/reviews/${id}/dismissals`, { message, event: "DISMISS" }),
+    // REST has no call for this. `id` is the pull request's node_id.
+    enableAutoMerge: (id, method) =>
+      graphql("mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }", { id, method: method.toUpperCase() }),
 
     // Pull requests come back from this endpoint too. Callers drop them.
     issues: (label) => all(`${r}/issues`, { labels: label, state: "all" }),

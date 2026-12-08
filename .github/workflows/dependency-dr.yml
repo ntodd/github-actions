@@ -71,6 +71,14 @@ on:
         description: The label on the issues for updates that didn't pass.
         type: string
         default: dependency-dr
+      reviewers:
+        description: Who to ask for a review of each pull request, comma or space separated. A login is a user and org/team is a team. A team needs app-id, and the App needs the organization permission Members (read).
+        type: string
+        default: ""
+      auto-merge:
+        description: merge, squash or rebase turns on auto-merge for each pull request, with that method. Empty leaves it off. The repo has to allow auto-merge.
+        type: string
+        default: ""
       model:
         description: The model. Empty uses Claude Code's default.
         type: string
@@ -149,6 +157,7 @@ jobs:
           ECOSYSTEM: ${{ inputs.ecosystem }}
           ID: ${{ inputs.id }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          AUTO_MERGE: ${{ inputs.auto-merge }}
         run: |
           if [ -z "$TOOLS_SHA" ] || [ -z "$TOOLS_REPO" ]; then
             echo "::error::job.workflow_sha is empty. The runner is too old to say which commit of the dependency-dr workflow is running."
@@ -156,6 +165,7 @@ jobs:
           fi
           case "$ECOSYSTEM" in mix | npm) ;; *) echo "::error::ecosystem must be mix or npm"; exit 1 ;; esac
           case "$WORKING_DIRECTORY" in /* | *..*) echo "::error::working-directory must be a path inside the repo"; exit 1 ;; esac
+          case "$AUTO_MERGE" in "" | merge | squash | rebase) ;; *) echo "::error::auto-merge must be merge, squash or rebase, or empty"; exit 1 ;; esac
           name=$ID
           if [ -z "$name" ]; then
             dir=$(printf '%s' "$WORKING_DIRECTORY" | sed -e 's#^\./##' -e 's#/*$##' -e 's#[^A-Za-z0-9._-]#-#g')
@@ -419,5 +429,7 @@ jobs:
           DEPENDENCY_DR_DRY_RUN: ${{ inputs.dry-run }}
           DEPENDENCY_DR_PR_LABEL: ${{ inputs.label }}
           DEPENDENCY_DR_FLAG_LABEL: ${{ inputs.flag-label }}
+          DEPENDENCY_DR_REVIEWERS: ${{ inputs.reviewers }}
+          DEPENDENCY_DR_AUTO_MERGE: ${{ inputs.auto-merge }}
           DEPENDENCY_DR_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node .dependency-dr/dependency-dr/publish/index.mjs

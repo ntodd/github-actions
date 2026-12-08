@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { env, main, setOutput, summary } from "../lib/action.mjs";
 import { installationToken } from "../lib/app-token.mjs";
 import { client } from "../lib/github.mjs";
-import { runPublish } from "../lib/publish.mjs";
+import { parseReviewers, publishToken, runPublish } from "../lib/publish.mjs";
 
 const readIf = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
@@ -25,15 +25,18 @@ main(async () => {
 
   const [appId, appKey] = [env("DEPENDENCY_DR_APP_ID"), process.env.DEPENDENCY_DR_APP_KEY ?? ""];
   if (appId && !appKey.trim()) throw new Error("app-id is set and the APP_PRIVATE_KEY secret is empty");
-  const token = appId ? (await installationToken({ appId, privateKey: appKey, repo, apiUrl, permissions: { metadata: "read", contents: "write", pull_requests: "write", issues: "write" } })).token : env("GITHUB_TOKEN");
-  const gh = client({ token, repo, apiUrl });
+  const reviewers = parseReviewers(env("DEPENDENCY_DR_REVIEWERS"));
+  const autoMerge = env("DEPENDENCY_DR_AUTO_MERGE");
+  if (!["", "merge", "squash", "rebase"].includes(autoMerge)) throw new Error(`auto-merge must be merge, squash or rebase, or empty, not ${autoMerge}`);
+  const token = appId ? await publishToken({ reviewers, mint: (permissions) => installationToken({ appId, privateKey: appKey, repo, apiUrl, permissions }) }) : env("GITHUB_TOKEN");
+  const gh = client({ token, repo, apiUrl, graphqlUrl: env("GITHUB_GRAPHQL_URL", `${apiUrl}/graphql`) });
 
   const defaultBranch = await gh.defaultBranch();
   const mode = env("DEPENDENCY_DR_DRY_RUN", "auto");
   if (!["auto", "always", "never"].includes(mode)) throw new Error(`dry-run must be auto, always or never, not ${mode}`);
   const dryRun = mode === "always" || (mode === "auto" && env("GITHUB_REF") !== `refs/heads/${defaultBranch}`);
 
-  const out = await runPublish({ gh, plan, results, dryRun, defaultBranch, prLabel: env("DEPENDENCY_DR_PR_LABEL", "dependencies"), flagLabel: env("DEPENDENCY_DR_FLAG_LABEL", "dependency-dr"), runUrl: env("DEPENDENCY_DR_RUN_URL") });
+  const out = await runPublish({ gh, plan, results, dryRun, defaultBranch, prLabel: env("DEPENDENCY_DR_PR_LABEL", "dependencies"), flagLabel: env("DEPENDENCY_DR_FLAG_LABEL", "dependency-dr"), reviewers, autoMerge, runUrl: env("DEPENDENCY_DR_RUN_URL") });
 
   const ref = (x) => (x.number ? `#${x.number}` : `\`${x.id}\``);
   const lines = [
