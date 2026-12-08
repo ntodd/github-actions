@@ -65,3 +65,19 @@ test("the artifacts after triage carry its key, which the resolve job never sees
   assert.ok(!/outputs\.key/.test(all.resolve));
   for (const name of workflow.match(/dependency-dr-\$\{\{ [\w.]+ \}\}-(plan|result)-.*/g)) assert.match(name, /triage\.outputs\.key/);
 });
+
+test("reviewers and auto-merge are inputs that reach the publish step and no other job", () => {
+  const inputs = workflow.slice(workflow.indexOf("    inputs:\n"), workflow.indexOf("    secrets:\n"));
+  assert.match(inputs, /\n {6}reviewers:\n {8}description: .*\n {8}type: string\n {8}default: ""\n/);
+  assert.match(inputs, /\n {6}auto-merge:\n {8}description: .*\n {8}type: string\n {8}default: ""\n/);
+  assert.match(all.publish, /DEPENDENCY_DR_REVIEWERS: \$\{\{ inputs\.reviewers \}\}\n/);
+  assert.match(all.publish, /DEPENDENCY_DR_AUTO_MERGE: \$\{\{ inputs\.auto-merge \}\}\n/);
+  for (const name of ["triage", "review"]) assert.ok(!/inputs\.(reviewers|auto-merge)/.test(all[name]), name);
+});
+
+test("an auto-merge that isn't a merge method stops the run before anything is resolved", () => {
+  const check = all.resolve.split(/\n {6}- /).find((s) => s.startsWith("name: Check the inputs"));
+  assert.match(check, /AUTO_MERGE: \$\{\{ inputs\.auto-merge \}\}\n/);
+  assert.match(check, /case "\$AUTO_MERGE" in "" \| merge \| squash \| rebase\) ;; \*\) echo "::error::auto-merge must be merge, squash or rebase, or empty"; exit 1 ;; esac/);
+  assert.ok(check.indexOf("AUTO_MERGE\" in") < check.indexOf("GITHUB_OUTPUT"));
+});

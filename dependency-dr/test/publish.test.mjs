@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runPublish } from "../lib/publish.mjs";
+import { parseReviewers, publishToken, runPublish } from "../lib/publish.mjs";
 import { commitMessage, fetchSummary, issueBody, prBody, reviewSummary, title } from "../lib/report.mjs";
 import { marker, parseMarker } from "../lib/marker.mjs";
 
@@ -114,7 +114,7 @@ test("an update whose packages couldn't be read gets an issue without a review",
 });
 
 // Records every call. Reads answer from the fixtures given.
-function ghStub({ issues = [], fail = {} } = {}) {
+function ghStub({ issues = [], reviews = [], fail = {} } = {}) {
   const calls = [];
   const call = (name, value) => async (...args) => {
     calls.push([name, ...args]);
@@ -125,8 +125,12 @@ function ghStub({ issues = [], fail = {} } = {}) {
     calls,
     commit: call("commit", "c0ffee"),
     setBranch: call("setBranch"),
-    createPull: call("createPull", { number: 41, html_url: "https://github.com/ntodd/app/pull/41" }),
-    updatePull: call("updatePull", (number) => ({ number, html_url: `https://github.com/ntodd/app/pull/${number}` })),
+    createPull: call("createPull", { number: 41, node_id: "PR_41", html_url: "https://github.com/ntodd/app/pull/41" }),
+    updatePull: call("updatePull", (number) => ({ number, node_id: `PR_${number}`, html_url: `https://github.com/ntodd/app/pull/${number}` })),
+    reviews: call("reviews", reviews),
+    dismissReview: call("dismissReview"),
+    requestReviewers: call("requestReviewers"),
+    enableAutoMerge: call("enableAutoMerge"),
     ensureLabel: call("ensureLabel"),
     addLabels: call("addLabels"),
     issues: call("issues", issues),
@@ -164,8 +168,8 @@ test("files in a project directory are committed under it", async () => {
 test("a pass for a dependency with an open pull request updates that one", async () => {
   const gh = ghStub();
   const out = await publish(gh, [update({ pr: 7 })], { plug: { result: result() } });
-  assert.deepEqual(names(gh).slice(0, 3), ["commit", "setBranch", "updatePull"]);
-  assert.equal(gh.calls[2][1], 7);
+  assert.deepEqual(names(gh).slice(0, 4), ["reviews", "commit", "setBranch", "updatePull"]);
+  assert.equal(gh.calls[3][1], 7);
   assert.deepEqual(out.updated, [{ id: "plug", number: 7 }]);
 });
 
@@ -235,6 +239,127 @@ test("a dry run writes nothing and reports what it would have", async () => {
   assert.match(out.report, /Would open a pull request: Bump plug from 1\.14\.2 to 1\.20\.4/);
   assert.match(out.report, /Would open an issue: dependency-dr flagged jason/);
   assert.match(out.report, /### Vetting/);
+});
+
+const TEAM = { users: ["alice"], teams: ["senior-devs"] };
+const AUTO = { reviewers: TEAM, autoMerge: "squash" };
+const REVIEWS = [
+  { id: 900, state: "APPROVED", user: { login: "alice" } },
+  { id: 901, state: "COMMENTED", user: { login: "bob" } },
+  { id: 902, state: "DISMISSED", user: { login: "carol" } },
+  { id: 903, state: "APPROVED", user: { login: "dave" } },
+];
+
+test("reviewers are users, and teams when they're written org/team", () => {
+  assert.deepEqual(parseReviewers("alice, weigandconstruction/senior-devs\n @bob,@weigandconstruction/platform"), { users: ["alice", "bob"], teams: ["senior-devs", "platform"] });
+  assert.deepEqual(parseReviewers(""), { users: [], teams: [] });
+  assert.deepEqual(parseReviewers("alice alice org/t other/t"), { users: ["alice"], teams: ["t"] });
+});
+
+test("a new pull request gets its reviewers and then auto-merge, after the label", async () => {
+  const gh = ghStub();
+  const out = await publish(gh, [update()], { plug: { result: result() } }, AUTO);
+  assert.deepEqual(names(gh), ["commit", "setBranch", "createPull", "ensureLabel", "addLabels", "requestReviewers", "enableAutoMerge", "issues"]);
+  assert.deepEqual(gh.calls[5].slice(1), [41, TEAM]);
+  assert.deepEqual(gh.calls[6].slice(1), ["PR_41", "squash"]);
+  assert.deepEqual(out.opened, [{ id: "plug", number: 41 }]);
+});
+
+test("only what the caller asked for is requested or turned on", async () => {
+  const reviewersOnly = ghStub();
+  await publish(reviewersOnly, [update()], { plug: { result: result() } }, { reviewers: { users: ["alice"], teams: [] } });
+  assert.ok(names(reviewersOnly).includes("requestReviewers") && !names(reviewersOnly).includes("enableAutoMerge"));
+  const mergeOnly = ghStub();
+  await publish(mergeOnly, [update()], { plug: { result: result() } }, { autoMerge: "rebase" });
+  assert.ok(!names(mergeOnly).includes("requestReviewers"));
+  assert.deepEqual(mergeOnly.calls.find((c) => c[0] === "enableAutoMerge").slice(1), ["PR_41", "rebase"]);
+});
+
+// The approvals were for the version the pull request had. They go before
+// the new code is pushed, so auto-merge never sees both at once.
+test("a pull request updated to another version loses its approvals before the push", async () => {
+  const gh = ghStub({ reviews: REVIEWS });
+  const out = await publish(gh, [update({ pr: 7 })], { plug: { result: result() } }, AUTO);
+  assert.deepEqual(names(gh), ["reviews", "dismissReview", "dismissReview", "commit", "setBranch", "updatePull", "ensureLabel", "addLabels", "requestReviewers", "enableAutoMerge", "issues"]);
+  assert.deepEqual(gh.calls[0].slice(1), [7]);
+  assert.deepEqual(gh.calls.filter((c) => c[0] === "dismissReview").map((c) => [c[1], c[2]]), [[7, 900], [7, 903]]);
+  assert.match(gh.calls[1][3], /now updates `plug` to 1\.20\.4.*approval was for a different version/);
+  assert.deepEqual(gh.calls[8].slice(1), [7, TEAM]);
+  assert.deepEqual(gh.calls[9].slice(1), ["PR_7", "squash"]);
+  assert.deepEqual(out.updated, [{ id: "plug", number: 7 }]);
+});
+
+test("the approvals go even when the caller asked for no reviewers and no auto-merge", async () => {
+  const gh = ghStub({ reviews: REVIEWS });
+  await publish(gh, [update({ pr: 7 })], { plug: { result: result() } });
+  assert.deepEqual(names(gh), ["reviews", "dismissReview", "dismissReview", "commit", "setBranch", "updatePull", "ensureLabel", "addLabels", "issues"]);
+});
+
+test("an approval that can't be dismissed keeps the new version off the branch", async () => {
+  for (const fail of [{ dismissReview: 422 }, { reviews: 403 }]) {
+    const gh = ghStub({ reviews: REVIEWS, fail });
+    const out = await publish(gh, [update({ pr: 7 })], { plug: { result: result() } }, AUTO);
+    assert.ok(!names(gh).includes("commit") && !names(gh).includes("setBranch") && !names(gh).includes("enableAutoMerge"));
+    assert.deepEqual(out.updated, []);
+    assert.match(out.failed[0].error, /approval.*wasn't pushed/);
+  }
+});
+
+test("a refresh and a flag leave reviews and auto-merge alone", async () => {
+  const refreshed = ghStub({ reviews: REVIEWS });
+  await publish(refreshed, [update({ action: "refresh", pr: 7 })], {}, AUTO);
+  assert.deepEqual(names(refreshed), ["commit", "setBranch"]);
+  const flagged = ghStub({ reviews: REVIEWS });
+  await publish(flagged, [update({ pr: 7 })], { plug: { result: result({ review: review({ verdict: "flag" }) }) } }, AUTO);
+  assert.deepEqual(names(flagged), ["ensureLabel", "createIssue", "issues", "comment"]);
+});
+
+test("a reviewer request or auto-merge that fails is a warning, and the rest carries on", async () => {
+  const logged = [];
+  const gh = ghStub({ fail: { requestReviewers: 422, enableAutoMerge: 400 } });
+  const out = await publish(gh, [update()], { plug: { result: result() } }, { ...AUTO, log: (line) => logged.push(line) });
+  assert.deepEqual(names(gh), ["commit", "setBranch", "createPull", "ensureLabel", "addLabels", "requestReviewers", "enableAutoMerge", "issues"]);
+  assert.deepEqual([out.opened, out.failed], [[{ id: "plug", number: 41 }], []]);
+  assert.deepEqual(logged, ["::warning::Couldn't request a review of #41 from `alice` and the team `senior-devs`: requestReviewers failed", "::warning::Couldn't turn on auto-merge for #41: enableAutoMerge failed"]);
+});
+
+test("a dry run says who it would ask and what it would turn on", async () => {
+  const gh = ghStub({ reviews: REVIEWS });
+  const flag = { id: "jason", name: "jason", digest: "a".repeat(64) };
+  const out = await publish(gh, [update(), update({ id: "mime", name: "mime", pr: 7 }), update(flag)], { plug: { result: result() }, mime: { result: result({ id: "mime" }) }, jason: { result: result({ ...flag, review: review({ verdict: "flag" }) }) } }, { ...AUTO, dryRun: true });
+  assert.deepEqual(names(gh), []);
+  assert.match(out.report, /Would open a pull request: Bump plug from 1\.14\.2 to 1\.20\.4\n\nWould request a review from `alice` and the team `senior-devs`, and turn on auto-merge \(squash\)\.\n\nBumps `plug`/);
+  assert.match(out.report, /Would update #7: Bump mime from 1\.14\.2 to 1\.20\.4\n\nWould dismiss its approvals, request a review from `alice` and the team `senior-devs`, and turn on auto-merge \(squash\)\.\n\n/);
+  assert.equal(out.report.match(/Would request|Would dismiss/g).length, 2);
+
+  const plain = await publish(ghStub(), [update(), update({ id: "mime", name: "mime", pr: 7 })], { plug: { result: result() }, mime: { result: result({ id: "mime" }) } }, { dryRun: true });
+  assert.match(plain.report, /Would open a pull request: Bump plug from 1\.14\.2 to 1\.20\.4\n\nBumps `plug`/);
+  assert.match(plain.report, /Would update #7: Bump mime from 1\.14\.2 to 1\.20\.4\n\nWould dismiss its approvals\.\n\n/);
+});
+
+// Asking for a permission the App doesn't have makes GitHub refuse the
+// whole token, so Members is asked for only when a team needs it.
+test("the App's token asks for Members only when a team is to be asked for a review", async () => {
+  const BASE = { metadata: "read", contents: "write", pull_requests: "write", issues: "write" };
+  const asked = [];
+  const mint = async (permissions) => (asked.push(permissions), { token: `t${asked.length}` });
+  assert.equal(await publishToken({ mint, reviewers: { users: ["alice"], teams: [] } }), "t1");
+  assert.equal(await publishToken({ mint, reviewers: TEAM }), "t2");
+  assert.deepEqual(asked, [BASE, { ...BASE, members: "read" }]);
+});
+
+test("an App without Members still gets a token, and a warning that the team can't be asked", async () => {
+  const logged = [];
+  const asked = [];
+  const mint = async (permissions) => {
+    asked.push(permissions);
+    if (permissions.members) throw new Error("minting a token for ntodd/app: 422 The permissions requested are not granted to this installation.");
+    return { token: "plain" };
+  };
+  assert.equal(await publishToken({ mint, reviewers: TEAM, log: (line) => logged.push(line) }), "plain");
+  assert.equal(asked.length, 2);
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /^::warning::The App's token couldn't include the organization permission Members: Read-only, which asking a team for a review needs\. .*422/);
 });
 
 const COVERAGE = [
