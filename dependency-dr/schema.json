@@ -1,0 +1,47 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "findings", "unread", "compatibility"],
+  "properties": {
+    "verdict": { "enum": ["pass", "flag"] },
+    "summary": { "type": "string" },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "package", "path", "title", "body"],
+        "properties": {
+          "severity": { "enum": ["malicious", "suspicious", "note"] },
+          "package": { "type": "string" },
+          "path": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "title": { "type": "string" },
+          "body": { "type": "string" }
+        }
+      }
+    },
+    "unread": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["package", "path", "reason"],
+        "properties": {
+          "package": { "type": "string" },
+          "path": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["impact", "notes"],
+      "properties": {
+        "impact": { "enum": ["none", "check", "breaking"] },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

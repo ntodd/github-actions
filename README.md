@@ -8,6 +8,7 @@ Reusable workflows and actions for my repos, mostly meant to run on
 | [flake-hunt](flake-hunt/) | Runs a Mix project's suite many times and files an issue for each flaky test, with a diagnosis from Claude. |
 | [agent-ready](agent-ready/) | Works an issue labeled `agent-ready` into draft PRs, then keeps at them until CI is green and review threads are answered. Resolves their conflicts when the default branch moves, and any PR's on `/resolve`. |
 | [pr-review](pr-review/) | Reviews a pull request with Claude when you add the `request-review` label, then takes the label off. Add it again for another review. |
+| [dependency-dr](dependency-dr/) | Finds new versions of Mix and npm dependencies, has Claude read what changed in the published packages, and opens a pull request for each update that passes. One that doesn't gets an issue instead. |
 | [factory](factory/) | Issue handling with durable ownership, read-only coding workers and validated publishing. In development; existing callers have not migrated. |
 
 ## Using them

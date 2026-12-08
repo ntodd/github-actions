@@ -1,0 +1,420 @@
+name: Dependency Dr
+
+# Finds new versions of a project's Mix or npm dependencies, has Claude
+# read what changed in the published packages, and opens a pull request
+# for each update that passes, with the changelog and the findings. One
+# that doesn't pass gets an issue and no pull request. See dependency-dr/README.md.
+#
+#   resolve  runs mix or npm to work out each update's new lockfile
+#   triage   checks those against the checkout and the registry, and
+#            drops what already has a pull request or an issue
+#   review   one job per update: downloads the old and new tarballs,
+#            checks them against the lockfile, and runs Claude with
+#            read-only tools and no GitHub token
+#   publish  opens the pull requests and the issues
+#
+# The jobs check out this repo at job.workflow_sha, the commit the caller
+# pinned, and run its scripts from there.
+
+on:
+  workflow_call:
+    inputs:
+      ecosystem:
+        description: mix or npm.
+        type: string
+        required: true
+      working-directory:
+        description: The directory with mix.lock, or with package.json and package-lock.json, relative to the repo root.
+        type: string
+        default: "."
+      id:
+        description: Names this call's artifacts. Set it if one workflow calls dependency-dr twice for the same ecosystem and directory.
+        type: string
+        default: ""
+      runs-on:
+        description: The runner label for every job.
+        type: string
+        default: crew-s
+      elixir-version:
+        description: For mix. Defaults to mise.toml or .tool-versions, in the project's directory or the repo root.
+        type: string
+        default: ""
+      otp-version:
+        description: For mix. Defaults to mise.toml or .tool-versions, in the project's directory or the repo root.
+        type: string
+        default: ""
+      node-version:
+        description: The Node whose npm writes package-lock.json.
+        type: string
+        default: "24"
+      setup:
+        description: Bash, run in the project's directory before the resolve job runs mix or npm. Add a private Hex repo here. The SETUP_SECRETS secret's variables are set for it.
+        type: string
+        default: ""
+      ignore:
+        description: Dependencies to leave alone, comma or space separated. A name skips the dependency. name@4 skips its 4.x versions, and name@4.1 its 4.1.x versions.
+        type: string
+        default: ""
+      min-age-days:
+        description: A release has to be this many days old before it's proposed. 0 turns the wait off.
+        type: number
+        default: 3
+      max-open-prs:
+        description: The most dependency-dr pull requests open at once, for this ecosystem and directory.
+        type: number
+        default: 5
+      label:
+        description: The label on dependency-dr's pull requests.
+        type: string
+        default: dependencies
+      flag-label:
+        description: The label on the issues for updates that didn't pass.
+        type: string
+        default: dependency-dr
+      model:
+        description: The model. Empty uses Claude Code's default.
+        type: string
+        default: opus
+      effort:
+        description: low, medium, high, xhigh or max. Empty uses Claude Code's default.
+        type: string
+        default: medium
+      claude-version:
+        description: The Claude Code version to install (stable, latest or a version).
+        type: string
+        default: stable
+      max-budget-usd:
+        description: Claude Code stops the vetting of one update that would spend more.
+        type: number
+        default: 10
+      max-turns:
+        type: number
+        default: 150
+      timeout-minutes:
+        description: For each review job.
+        type: number
+        default: 30
+      dry-run:
+        description: auto (a dry run anywhere but the default branch), always or never. A dry run vets the updates and writes what it would open to the job summary.
+        type: string
+        default: auto
+      app-id:
+        description: A GitHub App's ID. With the APP_PRIVATE_KEY secret, the pull requests and issues are the App's, and its pull requests start CI. Empty uses the job's token, whose pull requests don't.
+        type: string
+        default: ""
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: From `claude setup-token`. This or ANTHROPIC_API_KEY.
+        required: false
+      ANTHROPIC_API_KEY:
+        required: false
+      SETUP_SECRETS:
+        description: NAME=value lines, set as environment variables for the setup input only. For a private Hex repo's key, say.
+        required: false
+      APP_PRIVATE_KEY:
+        description: The private key of the App named by app-id.
+        required: false
+    outputs:
+      update-count:
+        description: How many dependencies have a newer version to move to.
+        value: ${{ jobs.resolve.outputs.count }}
+      opened-count:
+        description: How many pull requests were opened or updated.
+        value: ${{ jobs.publish.outputs.opened-count }}
+      flagged-count:
+        description: How many updates were flagged.
+        value: ${{ jobs.publish.outputs.flagged-count }}
+
+permissions: {}
+
+jobs:
+  # Runs mix or npm against the registries. Mix evaluates the mix.exs of
+  # every package it fetches, so a release nobody has read yet can run
+  # code here. The job gets a read-only token, no Claude credential, and
+  # nothing it writes is trusted: triage checks all of it.
+  resolve:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      name: ${{ steps.plan.outputs.name }}
+      count: ${{ steps.resolve.outputs.count }}
+    steps:
+      - name: Check the inputs
+        id: plan
+        env:
+          TOOLS_REPO: ${{ job.workflow_repository }}
+          TOOLS_SHA: ${{ job.workflow_sha }}
+          ECOSYSTEM: ${{ inputs.ecosystem }}
+          ID: ${{ inputs.id }}
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: |
+          if [ -z "$TOOLS_SHA" ] || [ -z "$TOOLS_REPO" ]; then
+            echo "::error::job.workflow_sha is empty. The runner is too old to say which commit of the dependency-dr workflow is running."
+            exit 1
+          fi
+          case "$ECOSYSTEM" in mix | npm) ;; *) echo "::error::ecosystem must be mix or npm"; exit 1 ;; esac
+          case "$WORKING_DIRECTORY" in /* | *..*) echo "::error::working-directory must be a path inside the repo"; exit 1 ;; esac
+          name=$ID
+          if [ -z "$name" ]; then
+            dir=$(printf '%s' "$WORKING_DIRECTORY" | sed -e 's#^\./##' -e 's#/*$##' -e 's#[^A-Za-z0-9._-]#-#g')
+            if [ -z "$dir" ] || [ "$dir" = . ]; then dir=root; fi
+            name="$ECOSYSTEM-$dir"
+          fi
+          echo "dependency-dr $name, with $TOOLS_REPO@$TOOLS_SHA"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      # The tools go in and out of the workspace before the repo's
+      # checkout, so nothing in it can take their place.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .dependency-dr
+          persist-credentials: false
+      - name: Move the tools out of the workspace
+        run: |
+          mkdir -p "$RUNNER_TEMP/dependency-dr"
+          mv .dependency-dr "$RUNNER_TEMP/dependency-dr/tools"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pick the Elixir and OTP versions
+        if: inputs.ecosystem == 'mix'
+        id: versions
+        env:
+          DEPENDENCY_DR_ELIXIR: ${{ inputs.elixir-version }}
+          DEPENDENCY_DR_OTP: ${{ inputs.otp-version }}
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: bash "$RUNNER_TEMP/dependency-dr/tools/dependency-dr/run/versions.sh" "$WORKING_DIRECTORY" .
+      - if: inputs.ecosystem == 'mix'
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: ${{ steps.versions.outputs.elixir }}
+          otp-version: ${{ steps.versions.outputs.otp }}
+      # Crew's image has no node on the PATH, and the tools run on it.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - name: Setup
+        if: inputs.setup != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          DEPENDENCY_DR_SETUP: ${{ inputs.setup }}
+          DEPENDENCY_DR_SETUP_SECRETS: ${{ secrets.SETUP_SECRETS }}
+        run: bash "$RUNNER_TEMP/dependency-dr/tools/dependency-dr/run/setup.sh"
+      - name: Resolve
+        id: resolve
+        env:
+          DEPENDENCY_DR_ECOSYSTEM: ${{ inputs.ecosystem }}
+          DEPENDENCY_DR_DIRECTORY: ${{ inputs.working-directory }}
+          DEPENDENCY_DR_MIN_AGE_DAYS: ${{ inputs.min-age-days }}
+          DEPENDENCY_DR_IGNORE: ${{ inputs.ignore }}
+          DEPENDENCY_DR_OUT: ${{ runner.temp }}/dependency-dr/resolve
+        run: node "$RUNNER_TEMP/dependency-dr/tools/dependency-dr/resolve/index.mjs"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-dr-${{ steps.plan.outputs.name }}-resolve
+          path: ${{ runner.temp }}/dependency-dr/resolve/
+          retention-days: 7
+          overwrite: true
+
+  # Works every update out again from the checkout and resolve's new
+  # files, asks the registry about each package, and reads the pull
+  # requests and issues dependency-dr has already written. Its artifact's name
+  # ends in a key made here, after the resolve job is gone, so nothing
+  # that ran there could have uploaded one under the same name.
+  triage:
+    needs: resolve
+    if: needs.resolve.outputs.count != '' && needs.resolve.outputs.count != '0'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      review: ${{ steps.triage.outputs.review }}
+      publish: ${{ steps.triage.outputs.publish }}
+      key: ${{ steps.triage.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .dependency-dr
+          persist-credentials: false
+      - name: Move the tools out of the workspace
+        run: |
+          mkdir -p "$RUNNER_TEMP/dependency-dr"
+          mv .dependency-dr "$RUNNER_TEMP/dependency-dr/tools"
+      # Crew's image has no node on the PATH.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dependency-dr-${{ needs.resolve.outputs.name }}-resolve
+          path: ${{ runner.temp }}/dependency-dr/resolve
+      - id: triage
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DEPENDENCY_DR_ECOSYSTEM: ${{ inputs.ecosystem }}
+          DEPENDENCY_DR_DIRECTORY: ${{ inputs.working-directory }}
+          DEPENDENCY_DR_RESOLVED: ${{ runner.temp }}/dependency-dr/resolve
+          DEPENDENCY_DR_MIN_AGE_DAYS: ${{ inputs.min-age-days }}
+          DEPENDENCY_DR_MAX_OPEN_PRS: ${{ inputs.max-open-prs }}
+          DEPENDENCY_DR_FLAG_LABEL: ${{ inputs.flag-label }}
+          DEPENDENCY_DR_HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
+          DEPENDENCY_DR_OUT: ${{ runner.temp }}/dependency-dr/plan
+        run: node "$RUNNER_TEMP/dependency-dr/tools/dependency-dr/triage/index.mjs"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-dr-${{ needs.resolve.outputs.name }}-plan-${{ steps.triage.outputs.key }}
+          path: ${{ runner.temp }}/dependency-dr/plan/
+          retention-days: 7
+
+  # Claude reads the packages, so this job has the Claude credential and
+  # nothing else worth taking: a read-only token that never reaches
+  # Claude's environment, and a checkout that keeps no credentials.
+  # Nothing from a package is installed or run.
+  review:
+    needs: [resolve, triage]
+    if: needs.triage.outputs.review != '' && needs.triage.outputs.review != '[]'
+    name: review (${{ matrix.id }})
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ${{ fromJSON(needs.triage.outputs.review) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .dependency-dr
+          persist-credentials: false
+      - name: Move the tools out of the workspace
+        run: |
+          mkdir -p "$RUNNER_TEMP/dependency-dr"
+          mv .dependency-dr "$RUNNER_TEMP/dependency-dr/tools"
+      # Crew's image has no node on the PATH. Set up before the repo is
+      # checked out, and without a cache, so nothing here reads its
+      # package.json.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      # The repo, so Claude can see how it uses the dependency.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dependency-dr-${{ needs.resolve.outputs.name }}-plan-${{ needs.triage.outputs.key }}
+          path: ${{ runner.temp }}/dependency-dr/plan
+      # The token reads the source repos' public GitHub releases, for a
+      # changelog when the package ships none.
+      - name: Fetch the packages
+        id: fetch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DEPENDENCY_DR_PLAN: ${{ runner.temp }}/dependency-dr/plan
+          DEPENDENCY_DR_ID: ${{ matrix.id }}
+          DEPENDENCY_DR_WORK: ${{ runner.temp }}/dependency-dr/work
+          DEPENDENCY_DR_OUT: ${{ runner.temp }}/dependency-dr/result
+        run: node "$RUNNER_TEMP/dependency-dr/tools/dependency-dr/fetch/index.mjs"
+      - name: Install Claude Code
+        if: steps.fetch.outputs.review == 'true'
+        env:
+          CLAUDE_VERSION: ${{ inputs.claude-version }}
+        # Claude Code 2.1.257 is the first that honors
+        # blockReadsOutsideWorkingDirectories, and git 2.38 the first with
+        # safe.bareRepository.
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s -- "$CLAUDE_VERSION"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          at_least() { [ "$(printf '%s\n' "$2" "$3" | sort -V | head -1)" = "$2" ] || { echo "::error::$1 $3 is older than $2."; exit 1; }; }
+          at_least "Claude Code" 2.1.257 "$("$HOME/.local/bin/claude" --version | awk '{print $1}')"
+          at_least git 2.38 "$(git --version | awk '{print $3}')"
+      - name: Review
+        if: steps.fetch.outputs.review == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DEPENDENCY_DR_PLAN: ${{ runner.temp }}/dependency-dr/plan
+          DEPENDENCY_DR_ID: ${{ matrix.id }}
+          DEPENDENCY_DR_WORK: ${{ runner.temp }}/dependency-dr/work
+          DEPENDENCY_DR_OUT: ${{ runner.temp }}/dependency-dr/result
+          DEPENDENCY_DR_MODEL: ${{ inputs.model }}
+          DEPENDENCY_DR_EFFORT: ${{ inputs.effort }}
+          DEPENDENCY_DR_MAX_TURNS: ${{ inputs.max-turns }}
+          DEPENDENCY_DR_MAX_BUDGET: ${{ inputs.max-budget-usd }}
+          DEPENDENCY_DR_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+        run: node "$RUNNER_TEMP/dependency-dr/tools/dependency-dr/review/index.mjs"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-dr-${{ needs.resolve.outputs.name }}-result-${{ needs.triage.outputs.key }}-${{ matrix.id }}
+          path: ${{ runner.temp }}/dependency-dr/result/
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
+
+  # The only job that can write, and it has no Claude credential. It
+  # works the verdict out again from the review and the registry's
+  # signals, and publishes a result only for the plan's own digest.
+  publish:
+    needs: [resolve, triage, review]
+    if: ${{ !cancelled() && needs.triage.result == 'success' && needs.triage.outputs.publish == 'true' }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      opened-count: ${{ steps.publish.outputs.opened-count }}
+      flagged-count: ${{ steps.publish.outputs.flagged-count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .dependency-dr
+          persist-credentials: false
+      # Crew's image has no node on the PATH.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dependency-dr-${{ needs.resolve.outputs.name }}-plan-${{ needs.triage.outputs.key }}
+          path: ${{ runner.temp }}/dependency-dr/plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: dependency-dr-${{ needs.resolve.outputs.name }}-result-${{ needs.triage.outputs.key }}-*
+          path: ${{ runner.temp }}/dependency-dr/results
+      - id: publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DEPENDENCY_DR_APP_ID: ${{ inputs.app-id }}
+          DEPENDENCY_DR_APP_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+          DEPENDENCY_DR_PLAN: ${{ runner.temp }}/dependency-dr/plan
+          DEPENDENCY_DR_RESULTS: ${{ runner.temp }}/dependency-dr/results
+          DEPENDENCY_DR_RESULT_PREFIX: dependency-dr-${{ needs.resolve.outputs.name }}-result-${{ needs.triage.outputs.key }}-
+          DEPENDENCY_DR_DRY_RUN: ${{ inputs.dry-run }}
+          DEPENDENCY_DR_PR_LABEL: ${{ inputs.label }}
+          DEPENDENCY_DR_FLAG_LABEL: ${{ inputs.flag-label }}
+          DEPENDENCY_DR_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node .dependency-dr/dependency-dr/publish/index.mjs
