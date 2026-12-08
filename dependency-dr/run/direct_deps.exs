@@ -1,13 +1,20 @@
-# Prints the project's direct dependencies, for dependency-dr's resolve job:
+# Prints the project's direct dependencies, for dependency-dr's resolve job.
+# Run it with plain elixir from the project's directory:
 #
-#   mix run --no-compile --no-deps-check --no-start direct_deps.exs
+#   elixir direct_deps.exs
 #
 # One tab-separated line per declaration, so a dep in two of an umbrella's
 # apps has two:
 #
 #   dependency-dr <app> <hex package> <hex|other> <repo> <mix.exs> <requirement>
 #
-# It reads the deps as mix.exs declares them and needs none fetched.
+# It reads the deps as mix.exs declares them and needs none fetched. Mix
+# tasks load config/config.exs, and mix run loads config/runtime.exs, which
+# in many apps raises without the app's secrets. Compiling mix.exs with Mix
+# started loads neither.
+Mix.start()
+Code.compile_file("mix.exs")
+
 line = fn file, {app, req, opts} ->
   kind = if Enum.any?([:git, :github, :path, :in_umbrella], &Keyword.has_key?(opts, &1)), do: "other", else: "hex"
   repo = cond do

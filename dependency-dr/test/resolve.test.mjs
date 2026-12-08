@@ -31,13 +31,13 @@ const mixLock = (versions) => `%{\n${Object.entries(versions).map(([n, v]) => he
 const mixExs = (deps) => `defmodule A.MixProject do\n  defp deps do\n    [\n${deps.map((d) => `      ${d}`).join(",\n")}\n    ]\n  end\nend\n`;
 const dep = (name, requirement, file = "mix.exs", kind = "hex", repo = "hexpm") => ["dependency-dr", name, name, kind, repo, file, requirement].join("\t");
 
-// Stands in for mix. `deps.update name` reads the requirement out of the
-// mix.exs files and locks the newest of `available` that satisfies it,
-// or fails like Hex does.
+// Stands in for elixir and mix. `deps.update name` reads the requirement
+// out of the mix.exs files and locks the newest of `available` that
+// satisfies it, or fails like Hex does.
 function fakeMix({ deps, available, calls = [] }) {
   return (cmd, args, { cwd }) => {
     calls.push([cmd, ...args].join(" "));
-    if (args[0] === "run") return { status: 0, stdout: `Compiling...\n${deps.join("\n")}\n`, stderr: "" };
+    if (cmd === "elixir") return { status: 0, stdout: `Compiling...\n${deps.join("\n")}\n`, stderr: "" };
     const name = args[1];
     const requirement = /\{:(\w+), "([^"]+)"/g;
     const declared = [...read(cwd, "mix.exs").matchAll(requirement)].find((m) => m[1] === name)?.[2] ?? "";
@@ -134,7 +134,7 @@ test("mix: the files are put back even when mix throws", async () => {
   const exs = mixExs(['{:jason, "~> 1.2"}']);
   const dir = project({ "mix.lock": lock, "mix.exs": exs });
   const run = (cmd, args, { cwd }) => {
-    if (args[0] === "run") return { status: 0, stdout: dep("jason", "~> 1.2"), stderr: "" };
+    if (cmd === "elixir") return { status: 0, stdout: dep("jason", "~> 1.2"), stderr: "" };
     writeFileSync(join(cwd, "mix.lock"), "garbage");
     throw new Error("mix timed out");
   };

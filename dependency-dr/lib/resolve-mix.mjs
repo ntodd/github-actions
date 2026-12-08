@@ -18,8 +18,8 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "run", "direc
 
 // name → [{ package, kind, repo, file, requirement }], one per mix.exs
 // that declares it.
-function directDeps({ dir, run }) {
-  const r = run("mix", ["run", "--no-compile", "--no-deps-check", "--no-start", SCRIPT], { cwd: dir });
+export function directDeps({ dir, run }) {
+  const r = run("elixir", [SCRIPT], { cwd: dir });
   if (r.status !== 0) throw new Error(`couldn't list the project's dependencies: ${lastLine(r.stderr || r.stdout)}`);
   const deps = new Map();
   for (const line of r.stdout.split("\n")) {

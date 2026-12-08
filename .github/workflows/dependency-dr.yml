@@ -330,7 +330,7 @@ jobs:
           DEPENDENCY_DR_PLAN: ${{ runner.temp }}/dependency-dr/plan
           DEPENDENCY_DR_ID: ${{ matrix.id }}
           DEPENDENCY_DR_WORK: ${{ runner.temp }}/dependency-dr/work
-          DEPENDENCY_DR_OUT: ${{ runner.temp }}/dependency-dr/result
+          DEPENDENCY_DR_OUT: ${{ runner.temp }}/dependency-dr/result/${{ matrix.id }}
         run: node "$RUNNER_TEMP/dependency-dr/tools/dependency-dr/fetch/index.mjs"
       - name: Install Claude Code
         if: steps.fetch.outputs.review == 'true'
@@ -353,7 +353,7 @@ jobs:
           DEPENDENCY_DR_PLAN: ${{ runner.temp }}/dependency-dr/plan
           DEPENDENCY_DR_ID: ${{ matrix.id }}
           DEPENDENCY_DR_WORK: ${{ runner.temp }}/dependency-dr/work
-          DEPENDENCY_DR_OUT: ${{ runner.temp }}/dependency-dr/result
+          DEPENDENCY_DR_OUT: ${{ runner.temp }}/dependency-dr/result/${{ matrix.id }}
           DEPENDENCY_DR_MODEL: ${{ inputs.model }}
           DEPENDENCY_DR_EFFORT: ${{ inputs.effort }}
           DEPENDENCY_DR_MAX_TURNS: ${{ inputs.max-turns }}
@@ -400,11 +400,15 @@ jobs:
         with:
           name: dependency-dr-${{ needs.resolve.outputs.name }}-plan-${{ needs.triage.outputs.key }}
           path: ${{ runner.temp }}/dependency-dr/plan
+      # Each result artifact has one directory, named for its update. Merged,
+      # they land at results/<id>/ however many there are: unmerged, a lone
+      # artifact would be unpacked into results/ itself.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           pattern: dependency-dr-${{ needs.resolve.outputs.name }}-result-${{ needs.triage.outputs.key }}-*
           path: ${{ runner.temp }}/dependency-dr/results
+          merge-multiple: true
       - id: publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -412,7 +416,6 @@ jobs:
           DEPENDENCY_DR_APP_KEY: ${{ secrets.APP_PRIVATE_KEY }}
           DEPENDENCY_DR_PLAN: ${{ runner.temp }}/dependency-dr/plan
           DEPENDENCY_DR_RESULTS: ${{ runner.temp }}/dependency-dr/results
-          DEPENDENCY_DR_RESULT_PREFIX: dependency-dr-${{ needs.resolve.outputs.name }}-result-${{ needs.triage.outputs.key }}-
           DEPENDENCY_DR_DRY_RUN: ${{ inputs.dry-run }}
           DEPENDENCY_DR_PR_LABEL: ${{ inputs.label }}
           DEPENDENCY_DR_FLAG_LABEL: ${{ inputs.flag-label }}
