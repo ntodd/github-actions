@@ -1,0 +1,56 @@
+name: Flake hunt e2e
+
+# The whole flake-hunt workflow against the fixture project, as a dry run.
+# It boots five runners, so it runs only when flake-hunt changes. Nothing
+# else in this repo is part of it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - flake-hunt/**
+      - .github/workflows/flake-hunt.yml
+      - .github/workflows/flake-hunt-e2e.yml
+  pull_request:
+    paths:
+      - flake-hunt/**
+      - .github/workflows/flake-hunt.yml
+      - .github/workflows/flake-hunt-e2e.yml
+
+concurrency:
+  group: flake-hunt-e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  # The fixture has two tests that fail on even runs and one that always
+  # fails.
+  e2e:
+    uses: ./.github/workflows/flake-hunt.yml
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    with:
+      working-directory: flake-hunt/test/fixture
+      runs-on: ubuntu-24.04
+      shards: 2
+      runs-per-shard: 3
+      dry-run: always
+      setup: '[ "$FLAKE_HUNT_E2E" = "a=b c" ]'
+    secrets:
+      SETUP_SECRETS: FLAKE_HUNT_E2E=a=b c
+
+  e2e-check:
+    needs: e2e
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Two flaky tests and one broken one
+        env:
+          FLAKY: ${{ needs.e2e.outputs.flaky-count }}
+          BROKEN: ${{ needs.e2e.outputs.broken-count }}
+        run: |
+          echo "flaky=$FLAKY broken=$BROKEN"
+          [ "$FLAKY" = 2 ] && [ "$BROKEN" = 1 ]
