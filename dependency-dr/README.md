@@ -124,6 +124,9 @@ it. One per dependency, on `dependency-dr/<ecosystem>/<name>`, labeled
 - the packages that change, with versions, release dates and publishers
 - the vetting: Claude's summary, what the registry's records showed, its
   notes, and the changed files it did not read (binaries, minified code)
+- what Claude opened: for each package, how many of its changed files
+  were read in full, partly or not at all. This is counted from the files
+  the run read, not taken from Claude's answer
 - compatibility with the repo's code
 - the changelog for each package, cut from the package's own `CHANGELOG`
   between the two versions, or else from its GitHub releases
@@ -243,7 +246,13 @@ a package.
   no edits, no web, no skills, no MCP servers, hooks off, and no reads
   outside the unpacked packages and the repo. Nothing from a package is
   installed or run. Its answer is JSON checked against
-  [`schema.json`](schema.json). The job's token is read-only and never
+  [`schema.json`](schema.json). The run is streamed, so every file Claude
+  or a subagent reads is on record with the lines asked for.
+  `lib/coverage.mjs` turns that into the count the report shows: a changed
+  file is read in full when every line of it, or of its part of the diff,
+  came back from a read. A search doesn't count. The job's summary lists
+  every package the update moves, before Claude runs, and what it opened
+  in each afterwards. The job's token is read-only and never
   reaches Claude's environment. An answer that contains the Claude
   credential isn't passed on.
 - **publish** (`publish/`) has the token that can write and no Claude
@@ -268,8 +277,10 @@ against the subscription's limits instead of a bill.
 ## Limits
 
 - **It reads. It doesn't prove.** A pass says Claude found nothing in
-  what it read. The "Not read" list in each pull request says what that
-  left out. Text in a package can try to talk the reviewer into a pass.
+  what it read. Each pull request shows how much that was, measured from
+  the run, and the "Not read" list gives Claude's reasons for what it
+  left. Opening a file isn't the same as understanding it, and a pass
+  doesn't depend on the count: an update can pass with files unopened. Text in a package can try to talk the reviewer into a pass.
   The prompt treats that as an attack and the registry checks don't
   listen to it, but those checks only cover what the registry records.
 - **Releases aren't compared with their source repos.** A tarball can

@@ -1,6 +1,7 @@
 // Runs the vetting with the Claude Code CLI: read-only tools, no shell, no
 // web, no MCP servers, no hooks, and an answer that has to match the
-// schema.
+// schema. The run is streamed, so what Claude read is on record and
+// doesn't rest on its own account of it.
 
 import { spawn as nodeSpawn } from "node:child_process";
 
@@ -23,10 +24,41 @@ export function leaks(output, secrets) {
   return secrets.some((s) => typeof s === "string" && s.length >= 8 && text.includes(s));
 }
 
+// What `claude -p --output-format stream-json` prints: one JSON object a
+// line, with tool calls inside assistant messages, their results inside
+// user messages, and the result last. Subagents' calls are in the same
+// stream. Returns the result and every Read that came back with content:
+// [{ path, offset, limit }], offset and limit null when not given.
+export function parseStream(stdout) {
+  const asked = new Map();
+  const answered = new Set();
+  let result = null;
+  for (const line of stdout.split("\n")) {
+    let m;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!m || typeof m !== "object") continue;
+    if (m.type === "result") result = m;
+    for (const c of Array.isArray(m.message?.content) ? m.message.content : []) {
+      if (m.type === "assistant" && c?.type === "tool_use" && c.name === "Read" && typeof c.input?.file_path === "string") {
+        asked.set(c.id, { path: c.input.file_path, offset: Number.isInteger(c.input.offset) ? c.input.offset : null, limit: Number.isInteger(c.input.limit) ? c.input.limit : null });
+      } else if (m.type === "user" && c?.type === "tool_result" && !c.is_error) {
+        answered.add(c.tool_use_id);
+      }
+    }
+  }
+  return { result, reads: [...asked].filter(([id]) => answered.has(id)).map(([, read]) => read) };
+}
+
 export function runClaude({ bin = "claude", cwd, repoDir, systemFile, prompt, schema, model, effort, maxTurns, maxBudget, timeoutMs, env, spawn = nodeSpawn, log = console.log }) {
   const args = [
     "-p",
-    "--output-format", "json",
+    "--output-format", "stream-json",
+    // Print mode only streams with --verbose.
+    "--verbose",
     "--json-schema", JSON.stringify(schema),
     "--append-system-prompt-file", systemFile,
     "--permission-mode", "dontAsk",
@@ -67,20 +99,18 @@ export function runClaude({ bin = "claude", cwd, repoDir, systemFile, prompt, sc
     child.on("close", (code) => {
       clearTimeout(timer);
       if (timedOut) return reject(new Error(`the vetting timed out after ${Math.round(timeoutMs / 60_000)} minutes`));
-      let result;
-      try {
-        result = JSON.parse(stdout);
-      } catch {
+      const { result, reads } = parseStream(stdout);
+      if (!result) {
         // Not echoed: a public job log masks only exact secrets.
-        log(`claude printed ${stdout.length} characters that aren't JSON.`);
-        return reject(new Error(`claude's output isn't JSON (exit ${code})`));
+        log(`claude printed ${stdout.length} characters with no result among them.`);
+        return reject(new Error(`claude's output isn't JSON with a result in it (exit ${code})`));
       }
       const cost = Number(result.total_cost_usd ?? 0);
       const turns = Number(result.num_turns ?? 0);
       if (!result.structured_output) {
         return reject(new Error(`the vetting ended without an answer (${result.subtype ?? "no subtype"}, exit ${code}, ${turns} turns, $${cost.toFixed(2)})`));
       }
-      resolve({ output: result.structured_output, cost, turns });
+      resolve({ output: result.structured_output, cost, turns, reads });
     });
     child.stdin.end(prompt);
   });

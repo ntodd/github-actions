@@ -5,9 +5,10 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { env, main, setOutput } from "../lib/action.mjs";
+import { env, main, setOutput, summary } from "../lib/action.mjs";
 import { prepareReview } from "../lib/fetch.mjs";
 import { http } from "../lib/registry.mjs";
+import { fetchSummary } from "../lib/report.mjs";
 
 main(async () => {
   const out = env("DEPENDENCY_DR_OUT");
@@ -29,6 +30,7 @@ main(async () => {
     for (const p of prepared.packages) console.log(`${p.name} ${p.from ? `${p.from.version} → ` : ""}${p.to.version}: ${p.stats.changed} changed, ${p.stats.added} added, ${p.stats.removed} deleted`);
     for (const s of prepared.signals) console.log(`${s.level}: ${s.text}`);
     writeFileSync(join(out, "prepared.json"), JSON.stringify(prepared, null, 2) + "\n");
+    summary(fetchSummary({ update, prepared }));
     if (!prepared.readable) {
       writeFileSync(join(out, "result.json"), JSON.stringify({ id: update.id, digest: update.digest, review: null, signals: prepared.signals, packages: prepared.packages }, null, 2) + "\n");
     }

@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { env, main, number, summary } from "../lib/action.mjs";
 import { brief } from "../lib/brief.mjs";
 import { leaks, runClaude } from "../lib/claude.mjs";
+import { coverage, coverageSummary } from "../lib/coverage.mjs";
+import { reviewSummary } from "../lib/report.mjs";
 import { verdict } from "../lib/verdict.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -49,10 +51,14 @@ main(async () => {
       throw new Error("the answer contains a credential, so it isn't published");
     }
     const signals = [...update.signals, ...prepared.signals];
-    const line = `\`${update.name}\` ${update.from} → ${update.to}: ${verdict({ review: r.output, signals })}, ${r.output.findings?.length ?? 0} findings, ${r.turns} turns, $${r.cost.toFixed(2)}.`;
-    console.log(line);
-    summary(line);
-    writeFileSync(join(out, "result.json"), JSON.stringify({ id: update.id, digest: update.digest, review: r.output, signals: prepared.signals, packages: prepared.packages, cost: r.cost, turns: r.turns }, null, 2) + "\n");
+    const outcome = verdict({ review: r.output, signals });
+    // Measured from the run's Read calls, so the report doesn't rest on
+    // Claude saying it read everything.
+    const opened = coverage({ workDir: env("DEPENDENCY_DR_WORK"), packages: prepared.packages, reads: r.reads });
+    console.log(`\`${update.name}\` ${update.from} → ${update.to}: ${outcome}, ${r.output.findings?.length ?? 0} findings, ${r.turns} turns, $${r.cost.toFixed(2)}.`);
+    console.log(`Opened: ${coverageSummary(opened)}.`);
+    summary(reviewSummary({ update, verdict: outcome, review: r.output, cost: r.cost, turns: r.turns, coverage: opened }));
+    writeFileSync(join(out, "result.json"), JSON.stringify({ id: update.id, digest: update.digest, review: r.output, signals: prepared.signals, packages: prepared.packages, coverage: opened, cost: r.cost, turns: r.turns }, null, 2) + "\n");
   } catch (e) {
     writeFileSync(join(out, "error.txt"), e.message);
     throw e;
