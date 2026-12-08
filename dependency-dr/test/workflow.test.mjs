@@ -49,6 +49,18 @@ test("no checkout keeps its credentials", () => {
   for (const c of checkouts) assert.match(c.split(/\n\s+- /)[0], /persist-credentials: false/);
 });
 
+// download-artifact puts a lone match straight into its path and each of
+// several into a directory named after the artifact, so publish can only
+// find results by artifact name when there are at least two.
+test("each review's result lands in results/<id>/ however many reviews ran", () => {
+  const outs = [...all.review.matchAll(/DEPENDENCY_DR_OUT: (.*)/g)].map((m) => m[1]);
+  assert.deepEqual(outs, ["${{ runner.temp }}/dependency-dr/result/${{ matrix.id }}", "${{ runner.temp }}/dependency-dr/result/${{ matrix.id }}"]);
+  assert.match(all.review, /path: \$\{\{ runner\.temp \}\}\/dependency-dr\/result\/\n/);
+  const download = all.publish.split(/\n {6}- /).find((s) => /pattern: dependency-dr-.*-result-/.test(s));
+  assert.match(download, /merge-multiple: true/);
+  assert.match(download, /path: \$\{\{ runner\.temp \}\}\/dependency-dr\/results\n/);
+});
+
 test("the artifacts after triage carry its key, which the resolve job never sees", () => {
   assert.ok(!/outputs\.key/.test(all.resolve));
   for (const name of workflow.match(/dependency-dr-\$\{\{ [\w.]+ \}\}-(plan|result)-.*/g)) assert.match(name, /triage\.outputs\.key/);

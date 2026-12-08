@@ -11,16 +11,16 @@ import { fileURLToPath } from "node:url";
 import { pickTarget } from "./candidates.mjs";
 import { parseMixLock } from "./mixlock.mjs";
 import { bump, declaredRequirement, rewriteRequirement, satisfies } from "./requirement.mjs";
-import { FOREVER, lastLine, parseIgnore } from "./resolve.mjs";
+import { errorLine, FOREVER, parseIgnore } from "./resolve.mjs";
 import { compare, parse } from "./semver.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "run", "direct_deps.exs");
 
 // name → [{ package, kind, repo, file, requirement }], one per mix.exs
 // that declares it.
-function directDeps({ dir, run }) {
-  const r = run("mix", ["run", "--no-compile", "--no-deps-check", "--no-start", SCRIPT], { cwd: dir });
-  if (r.status !== 0) throw new Error(`couldn't list the project's dependencies: ${lastLine(r.stderr || r.stdout)}`);
+export function directDeps({ dir, run }) {
+  const r = run("elixir", [SCRIPT], { cwd: dir });
+  if (r.status !== 0) throw new Error(`couldn't list the project's dependencies: ${errorLine(r.stderr || r.stdout)}`);
   const deps = new Map();
   for (const line of r.stdout.split("\n")) {
     const [tag, name, pkg, kind, repo, file, requirement = ""] = line.split("\t");
@@ -54,7 +54,7 @@ function attempt({ dir, run, name, declared, current, target, baseLock }) {
     }
 
     const r = run("mix", ["deps.update", name], { cwd: dir });
-    if (r.status !== 0) return { note: `${target} doesn't resolve: ${lastLine(r.stderr || r.stdout)}` };
+    if (r.status !== 0) return { note: `${target} doesn't resolve: ${errorLine(r.stderr || r.stdout)}` };
     const lock = readFileSync(lockPath, "utf8");
     const got = parseMixLock(lock).find((e) => e.key === name)?.version;
     if (lock === baseLock || !got || got === current) return { note: `${target} is out, but other requirements hold it at ${current}` };

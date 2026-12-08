@@ -16,10 +16,9 @@ main(async () => {
   const apiUrl = env("GITHUB_API_URL", "https://api.github.com");
   const plan = JSON.parse(readFileSync(join(env("DEPENDENCY_DR_PLAN"), "plan.json"), "utf8"));
 
-  // Each review job's artifact lands in a directory named after it.
   const results = new Map();
   for (const u of plan.updates.filter((x) => x.action === "review")) {
-    const dir = join(env("DEPENDENCY_DR_RESULTS"), env("DEPENDENCY_DR_RESULT_PREFIX") + u.id);
+    const dir = join(env("DEPENDENCY_DR_RESULTS"), u.id);
     const result = readIf(join(dir, "result.json"));
     results.set(u.id, result ? { result: JSON.parse(result) } : { error: readIf(join(dir, "error.txt")).trim() });
   }
