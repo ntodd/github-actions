@@ -17,17 +17,28 @@ const MIX_LOCK = `%{
 
 test("reads mix.lock's Hex entries", () => {
   const lock = parseMixLock(MIX_LOCK);
-  assert.deepEqual(lock.find((e) => e.key === "plug"), {
+  const { text, ...plug } = lock.find((e) => e.key === "plug");
+  assert.equal(text, MIX_LOCK.split("\n").find((l) => l.includes('"plug":')).trim().replace(/,$/, ""));
+  assert.deepEqual(plug, {
     key: "plug",
     name: "plug",
     version: "1.14.2",
     source: "hexpm",
     checksum: "842fc50187e13cf4ac3b253d47d9474ed6c296a8732752835ce4a86acdf68d13",
     inner: "cff7d4ec45b4ae176a227acd94a7ab536d9b37b942c8e8fa6dfc0fff98ff4d80",
+    requires: plug.requires,
   });
   assert.equal(lock.find((e) => e.key === "oban_pro").source, "hex:oban");
   // Before Hex 0.20 the lock had no outer checksum.
-  assert.deepEqual(lock.find((e) => e.key === "old"), { key: "old", name: "old", version: "0.1.0", source: "hexpm", checksum: "", inner: "cccc" });
+  assert.deepEqual({ ...lock.find((e) => e.key === "old"), text: "" }, { key: "old", name: "old", version: "0.1.0", source: "hexpm", checksum: "", inner: "cccc", requires: [], text: "" });
+});
+
+// The lock's key is the app, which is what another entry's list names.
+// An optional requirement doesn't put a package in the lock by itself.
+test("a Hex entry says which apps it requires, leaving out the optional ones", () => {
+  const dep = (app, optional, pkg = app) => `{:${app}, "~> 1.0", [hex: :${pkg}, repo: "hexpm", optional: ${optional}]}`;
+  const lock = parseMixLock(`%{\n  "a": {:hex, :a, "1.0.0", "aa", [:mix], [${dep("b", false)}, ${dep("c", true)}, ${dep("d_app", false, "d")}], "hexpm", "bb"},\n  "b": {:hex, :b, "1.0.0", "aa", [:mix], [], "hexpm", "bb"},\n  "g": {:git, "https://github.com/x/g.git", "0123456789abcdef0123456789abcdef01234567", []},\n}\n`);
+  assert.deepEqual(lock.map((e) => [e.key, e.requires]), [["a", ["b", "d_app"]], ["b", []], ["g", null]]);
 });
 
 test("keeps what isn't from Hex, as something it can't vet", () => {

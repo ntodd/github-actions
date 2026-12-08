@@ -13,6 +13,7 @@ import { parseMixLock } from "./mixlock.mjs";
 import { bump, declaredRequirement, rewriteRequirement, satisfies } from "./requirement.mjs";
 import { errorLine, FOREVER, parseIgnore } from "./resolve.mjs";
 import { compare, parse } from "./semver.mjs";
+import { dropFromLock, mixManifests, orphans } from "./unused.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "run", "direct_deps.exs");
 
@@ -31,7 +32,7 @@ export function directDeps({ dir, run }) {
 }
 
 // One try at one target. Returns { update } or { note }.
-function attempt({ dir, run, name, declared, current, target, baseLock }) {
+function attempt({ dir, run, name, declared, current, target, baseLock, base, manifests }) {
   const lockPath = join(dir, "mix.lock");
   const touched = new Map();
   try {
@@ -55,8 +56,11 @@ function attempt({ dir, run, name, declared, current, target, baseLock }) {
 
     const r = run("mix", ["deps.update", name], { cwd: dir });
     if (r.status !== 0) return { note: `${target} doesn't resolve: ${errorLine(r.stderr || r.stdout)}` };
-    const lock = readFileSync(lockPath, "utf8");
-    const got = parseMixLock(lock).find((e) => e.key === name)?.version;
+    const written = readFileSync(lockPath, "utf8");
+    const next = parseMixLock(written);
+    // Mix keeps the line of a package the update left nothing requiring.
+    const lock = dropFromLock(written, orphans({ base, next, manifests }));
+    const got = next.find((e) => e.key === name)?.version;
     if (lock === baseLock || !got || got === current) return { note: `${target} is out, but other requirements hold it at ${current}` };
     if (!pinned && parse(got) && compare(got, target) > 0) return { note: `mix picked ${got}, which is newer than min-age-days allows` };
     return {
@@ -78,7 +82,9 @@ export async function resolveMix({ dir, run, hex, cutoff, ignore = parseIgnore("
   const lockPath = join(dir, "mix.lock");
   if (!existsSync(lockPath)) throw new Error("no mix.lock in the working directory");
   const baseLock = readFileSync(lockPath, "utf8");
-  const locked = new Map(parseMixLock(baseLock).map((e) => [e.key, e]));
+  const base = parseMixLock(baseLock);
+  const locked = new Map(base.map((e) => [e.key, e]));
+  const manifests = mixManifests(dir);
   const updates = [];
   const notes = [];
 
@@ -106,7 +112,7 @@ export async function resolveMix({ dir, run, hex, cutoff, ignore = parseIgnore("
     const requirement = declared.length === 1 ? declared[0].requirement : "";
     const inRange = requirement ? pick(releases.filter((r) => satisfies(r.version, requirement) === true)).target : null;
     for (const version of [...new Set([target, inRange].filter(Boolean))]) {
-      const out = attempt({ dir, run, name, declared, current: entry.version, target: version, baseLock });
+      const out = attempt({ dir, run, name, declared, current: entry.version, target: version, baseLock, base, manifests });
       if (out.update) {
         updates.push(out.update);
         break;

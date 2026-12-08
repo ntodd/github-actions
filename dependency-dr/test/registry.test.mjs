@@ -58,6 +58,7 @@ const HEX_RELEASE = {
   oidc_claims: null,
   publisher: { username: "josevalim", email: "x@example.com" },
   meta: { build_tools: ["mix"] },
+  requirements: { mime: { app: "mime", optional: false, requirement: "~> 2.0" }, castore: { app: "castore", optional: true, requirement: "~> 1.0" }, d: { app: "d_app", optional: false, requirement: "~> 1.0" } },
 };
 
 test("reads a Hex package and a release", async () => {
@@ -75,6 +76,7 @@ test("reads a Hex package and a release", async () => {
     provenance: false,
     installScripts: {},
     retired: null,
+    requires: ["d_app", "mime"],
   });
   assert.equal(hex.tarball("plug_crypto", "2.2.1"), "https://repo.hex.pm/tarballs/plug_crypto-2.2.1.tar");
   assert.equal(await hex.package("nope"), null);

@@ -16,6 +16,7 @@ import { parseMixLock } from "./mixlock.mjs";
 import { parseNpmLock } from "./npmlock.mjs";
 import { declaredRequirement, rewriteRequirement, satisfies } from "./requirement.mjs";
 import { signals } from "./signals.mjs";
+import { orphans } from "./unused.mjs";
 
 const REGISTRY = { mix: "hexpm", npm: "npm" };
 const REGISTRY_NAME = { mix: "hex.pm", npm: "registry.npmjs.org" };
@@ -38,18 +39,47 @@ const parsed = (what, fn) => {
 };
 const text = (files, path) => (typeof files[path] === "string" ? files[path] : skip(`the update has no ${path}`));
 
-function checkMix({ name, files, readBase }) {
-  const manifests = Object.keys(files).filter((p) => p !== "mix.lock");
-  const bad = manifests.find((p) => !MIX_EXS.test(p)) ?? manifests[1];
+// A package dropped from the lock is one nothing pins any more: if the
+// project still needs it, the next `mix deps.get` fetches whatever is
+// newest. So a drop has to be an orphan of this update, worked out here
+// from requirement lists the resolve job didn't write: the checkout's,
+// for every entry the update leaves alone. The new versions' own lists
+// are resolve's, and runTriage checks those against hex.pm.
+function checkDrops({ name, base, next, changes, manifests }) {
+  const dropped = changes.filter((c) => c.kind === "removed").map((c) => c.key);
+  if (!dropped.length) return { dropped, signals: [] };
+  const before = new Map(base.map((e) => [e.key, e]));
+  const rewritten = next.find((e) => {
+    const b = before.get(e.key);
+    return b && b.text !== e.text && b.version === e.version && b.checksum === e.checksum && b.source === e.source;
+  });
+  if (rewritten) skip(`the new mix.lock rewrites ${rewritten.key} without changing its version`);
+  const allowed = orphans({ base, next: [...next, ...dropped.map((key) => before.get(key))], manifests });
+  const kept = dropped.find((key) => !allowed.includes(key));
+  if (kept) skip(`the new mix.lock drops ${kept}, and it isn't an update of ${name} that leaves it unneeded`);
+
+  const unread = next.filter((e) => !e.requires).map((e) => `\`${e.key}\``);
+  const names = unread.length > 1 ? `${unread.slice(0, -1).join(", ")} and ${unread.at(-1)}` : unread[0];
+  const caveat = (key) => (unread.length ? ` dependency-dr can't read what ${names} require${unread.length === 1 ? "s" : ""}, since ${unread.length === 1 ? "it isn't" : "they aren't"} from Hex. If ${unread.length === 1 ? "it needs" : "one needs"} ${key}, \`mix deps.get\` will lock it again at a version nobody vetted.` : "");
+  return {
+    dropped,
+    signals: dropped.map((key) => ({ level: unread.length ? "warn" : "info", code: "unlocked", package: key, text: `${key} ${before.get(key).version} leaves the lockfile. Nothing in it requires ${key} any more.${caveat(key)}` })),
+  };
+}
+
+function checkMix({ name, files, readBase, manifests }) {
+  const changed = Object.keys(files).filter((p) => p !== "mix.lock");
+  const bad = changed.find((p) => !MIX_EXS.test(p)) ?? changed[1];
   if (bad !== undefined) skip(`${JSON.stringify(bad)} isn't a file an update may change`);
   const base = parsed("the checkout's mix.lock", () => parseMixLock(readBase("mix.lock")));
   const next = parsed("the new mix.lock", () => parseMixLock(text(files, "mix.lock")));
   const changes = delta(base, next);
   const direct = changes.find((c) => c.key === name && c.kind === "changed");
   if (!direct) skip(`the new mix.lock doesn't change ${name}`);
+  const drops = checkDrops({ name, base, next, changes, manifests: manifests ?? readBase("mix.exs") ?? "" });
 
   let requirement = null;
-  const [file] = manifests;
+  const [file] = changed;
   if (file) {
     const source = readBase(file) ?? skip(`the checkout has no ${file}`);
     const [from, to] = [declaredRequirement(source, name), declaredRequirement(text(files, file), name)];
@@ -57,7 +87,7 @@ function checkMix({ name, files, readBase }) {
     if (satisfies(direct.to.version, to) !== true) skip(`${file}'s new requirement \`${to}\` doesn't allow ${direct.to.version}`);
     requirement = { file, from, to };
   }
-  return { base, changes, direct, requirement, files: Object.fromEntries(["mix.lock", ...manifests].map((p) => [p, files[p]])) };
+  return { base, changes, direct, requirement, ...drops, files: Object.fromEntries(["mix.lock", ...changed].map((p) => [p, files[p]])) };
 }
 
 function checkNpm({ name, files, readBase }) {
@@ -108,10 +138,12 @@ async function describe({ ecosystem, unit, hex, npm, cutoff, now }) {
   return {
     unit: { name: unit.name, sourceUrl, from: unit.from && from ? side(unit.from, from) : null, to: side(unit.to, to) },
     signals: signals({ name: unit.name, lock: unit.to, from: unit.from ? from : null, to }),
+    requires: to.requires ?? [],
   };
 }
 
-export async function runTriage({ ecosystem, directory, repo, readBase, resolved, hex, npm, gh, now = new Date(), minAgeDays, maxOpenPrs }) {
+// `manifests` is the text of the project's mix.exs files, for mix.
+export async function runTriage({ ecosystem, directory, repo, readBase, manifests, resolved, hex, npm, gh, now = new Date(), minAgeDays, maxOpenPrs }) {
   if (!Array.isArray(resolved?.updates)) throw new Error("resolve.json has no list of updates");
   const cutoff = minAgeDays > 0 ? new Date(now.getTime() - minAgeDays * 86_400_000) : null;
   const registry = REGISTRY[ecosystem];
@@ -126,7 +158,7 @@ export async function runTriage({ ecosystem, directory, repo, readBase, resolved
     try {
       if (!NAME[ecosystem].test(name)) skip(`${JSON.stringify(name)} isn't a package name`);
       if (typeof raw.files !== "object" || raw.files === null) skip("the update has no files");
-      const c = check({ name, files: raw.files, readBase });
+      const c = check({ name, files: raw.files, readBase, manifests });
       Object.assign(u, { from: c.direct.from.version, to: c.direct.to.version, requirement: c.requirement, delta: c.changes, digest: digest(c.changes), branch: branchFor(ecosystem, directory, name) });
       for (u.id = idFor(name); ids.has(u.id); u.id += "-") continue;
       ids.add(u.id);
@@ -137,9 +169,12 @@ export async function runTriage({ ecosystem, directory, repo, readBase, resolved
       const local = c.changes.map((x) => (x.from && x.from.source !== registry ? { ...x, from: null } : x));
       for (const unit of units(local, c.base.filter((e) => e.source === registry))) {
         const d = await describe({ ecosystem, unit, hex, npm, cutoff, now });
+        const needed = d.requires.find((key) => c.dropped?.includes(key));
+        if (needed) skip(`${REGISTRY_NAME[ecosystem]} lists ${needed} as a requirement of ${unit.name} ${unit.to.version}, and the new mix.lock drops it`);
         u.units.push(d.unit);
         u.signals.push(...d.signals);
       }
+      u.signals.push(...(c.signals ?? []));
       u.signals.sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level));
       u.files = c.files;
       u.action = "review";

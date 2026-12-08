@@ -232,3 +232,61 @@ test("a resolve result that isn't a list of updates fails", async () => {
   const { updates } = await triage({ resolved: { updates: [{ name: "../x", files: {} }, { name: "jason" }] } });
   assert.deepEqual(updates.map((u) => u.action), ["skip", "skip"]);
 });
+
+// An update that drops a package from the lock. Nothing pins a dropped
+// package any more, so each drop has to be one the update explains.
+const requiring = (name, version, apps) => hexLine(name, version).replace("[:mix], []", `[:mix], [${apps.map((a) => `{:${a}, "~> 1.0", [hex: :${a}, repo: "hexpm", optional: false]}`).join(", ")}]`);
+const BCRYPT_EXS = `defp deps do\n  [{:bcrypt_elixir, "~> 3.0"}, {:plug, "~> 1.14"}]\nend\n`;
+const kept = hexLine("elixir_make", "0.9.0") + hexLine("mime", "2.0.7") + requiring("plug", "1.20.4", ["mime"]);
+const bcryptBase = (more = "") => `%{\n${requiring("bcrypt_elixir", "3.3.2", ["comeonin", "elixir_make"])}${hexLine("comeonin", "5.4.0")}${kept}${more}}\n`;
+const bcryptNext = (rest = kept) => `%{\n${requiring("bcrypt_elixir", "4.0.0", ["elixir_make"])}${rest}}\n`;
+const drops = ({ base = bcryptBase(), next = bcryptNext(), exs = BCRYPT_EXS, ...over } = {}) =>
+  triage({ readBase: (path) => ({ "mix.lock": base, "mix.exs": exs })[path], resolved: { updates: [{ name: "bcrypt_elixir", files: { "mix.lock": next } }] }, ...over }).then(({ updates }) => updates[0]);
+
+test("a package the update orphans may leave the lock, and the report says so", async () => {
+  const u = await drops();
+  assert.deepEqual([u.action, u.reason], ["review", ""]);
+  assert.deepEqual(u.delta.map((c) => [c.key, c.kind]), [["bcrypt_elixir", "changed"], ["comeonin", "removed"]]);
+  assert.deepEqual(u.units.map((x) => x.name), ["bcrypt_elixir"]);
+  assert.deepEqual(u.signals.filter((s) => s.code === "unlocked"), [{ level: "info", code: "unlocked", package: "comeonin", text: "comeonin 5.4.0 leaves the lockfile. Nothing in it requires comeonin any more." }]);
+});
+
+test("a dropped package that something still needs stops the update", async () => {
+  // Another package, untouched by the update, requires it.
+  const other = requiring("argon2_elixir", "4.1.0", ["comeonin"]);
+  assert.match((await drops({ base: bcryptBase(other), next: bcryptNext(kept + other) })).reason, /the new mix\.lock drops comeonin, and it isn't an update of bcrypt_elixir that leaves it unneeded/);
+  // The project names it.
+  assert.match((await drops({ exs: BCRYPT_EXS.replace("[{", "[{:comeonin, \"~> 5.3\"}, {") })).reason, /drops comeonin/);
+  // Nothing the update changed ever required it.
+  assert.match((await drops({ next: bcryptNext(kept.replace(hexLine("mime", "2.0.7"), "")) })).reason, /drops mime/);
+  // hex.pm says the new version requires it, whatever the lock's list says.
+  const hex = hexStub({ "bcrypt_elixir@4.0.0": release("bcrypt_elixir", "4.0.0", { requires: ["comeonin", "elixir_make"] }) });
+  assert.match((await drops({ hex })).reason, /hex\.pm lists comeonin as a requirement of bcrypt_elixir 4\.0\.0, and the new mix\.lock drops it/);
+});
+
+// A requirement list is only as good as its source. The lists of the
+// entries the update leaves alone have to be the checkout's.
+test("a drop explained by rewriting an untouched entry's requirements stops the update", async () => {
+  const other = requiring("argon2_elixir", "4.1.0", ["comeonin"]);
+  const u = await drops({ base: bcryptBase(other), next: bcryptNext(kept + hexLine("argon2_elixir", "4.1.0")) });
+  assert.deepEqual([u.action, u.reason], ["skip", "the new mix.lock rewrites argon2_elixir without changing its version"]);
+});
+
+test("a drop in a lock with git dependencies is a warning, since their requirements can't be read", async () => {
+  const git = `  "portico": {:git, "https://github.com/x/portico.git", "0123456789abcdef0123456789abcdef01234567", []},\n`;
+  const u = await drops({ base: bcryptBase(git), next: bcryptNext(kept + git) });
+  assert.equal(u.action, "review");
+  const [s] = u.signals.filter((x) => x.code === "unlocked");
+  assert.equal(s.level, "warn");
+  assert.equal(s.text, "comeonin 5.4.0 leaves the lockfile. Nothing in it requires comeonin any more. dependency-dr can't read what `portico` requires, since it isn't from Hex. If it needs comeonin, `mix deps.get` will lock it again at a version nobody vetted.");
+  const more = git.replace(/portico/g, "heroicons") + git;
+  const [two] = (await drops({ base: bcryptBase(more), next: bcryptNext(kept + more) })).signals.filter((x) => x.code === "unlocked");
+  assert.match(two.text, /can't read what `heroicons` and `portico` require, since they aren't from Hex\. If one needs comeonin,/);
+});
+
+test("a package dropped along with the one that required it may go too", async () => {
+  const chain = requiring("comeonin", "5.4.0", ["only_comeonin"]) + hexLine("only_comeonin", "1.0.0");
+  const base = `%{\n${requiring("bcrypt_elixir", "3.3.2", ["comeonin", "elixir_make"])}${chain}${kept}}\n`;
+  const u = await drops({ base });
+  assert.deepEqual([u.action, u.delta.filter((c) => c.kind === "removed").map((c) => c.key)], ["review", ["comeonin", "only_comeonin"]]);
+});

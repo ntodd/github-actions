@@ -63,6 +63,13 @@ test("the pull request's title and commit say what moves", () => {
   assert.equal(commitMessage(update({ units: [update().units[0]] })), "Bump plug from 1.14.2 to 1.20.4\n");
 });
 
+test("the commit says which packages left the lockfile", () => {
+  const gone = { key: "comeonin", name: "comeonin", kind: "removed", from: { version: "5.4.0" }, to: null };
+  const moved = { key: "plug", name: "plug", kind: "changed", from: { version: "1.14.2" }, to: { version: "1.20.4" } };
+  assert.equal(commitMessage(update({ units: [update().units[0]], delta: [gone, moved] })), "Bump plug from 1.14.2 to 1.20.4\n\nAlso changes in the lockfile:\n\n- comeonin 5.4.0 (removed)\n");
+  assert.match(commitMessage(update({ delta: [gone, { ...gone, key: "x/comeonin" }] })), /- mime 2\.0\.7 \(new\)\n- comeonin 5\.4\.0 \(removed\)\n$/);
+});
+
 test("the pull request's body has the packages, the vetting, compatibility and the changelog", () => {
   const body = prBody({ update: update(), result: result(), runUrl: RUN });
   assert.match(body, /^Bumps `plug` from 1\.14\.2 to 1\.20\.4\./);

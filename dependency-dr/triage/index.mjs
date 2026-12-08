@@ -9,6 +9,7 @@ import { env, main, number, setOutput, summary } from "../lib/action.mjs";
 import { client } from "../lib/github.mjs";
 import { hexClient, http, npmClient } from "../lib/registry.mjs";
 import { runTriage } from "../lib/triage.mjs";
+import { mixManifests } from "../lib/unused.mjs";
 
 main(async () => {
   const ecosystem = env("DEPENDENCY_DR_ECOSYSTEM");
@@ -25,6 +26,7 @@ main(async () => {
     directory,
     repo,
     readBase: (path) => (existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : undefined),
+    manifests: ecosystem === "mix" ? mixManifests(root) : "",
     resolved,
     hex: hexClient({ http: web }),
     npm: npmClient({ http: web }),
