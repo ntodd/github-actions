@@ -37,7 +37,8 @@ export const issueTitle = (update) => `dependency-dr flagged ${update.name} ${up
 const others = (update) => update.units.filter((u) => u.name !== update.name || u.to.version !== update.to);
 
 export function commitMessage(update) {
-  const rest = others(update).map((u) => `- ${u.name} ${u.from ? `${u.from.version} → ${u.to.version}` : `${u.to.version} (new)`}`);
+  const gone = (update.delta ?? []).filter((c) => c.kind === "removed").map((c) => `- ${c.name} ${c.from.version} (removed)`);
+  const rest = [...new Set([...others(update).map((u) => `- ${u.name} ${u.from ? `${u.from.version} → ${u.to.version}` : `${u.to.version} (new)`}`), ...gone])];
   return `${title(update)}\n${rest.length ? `\nAlso changes in the lockfile:\n\n${rest.join("\n")}\n` : ""}`;
 }
 

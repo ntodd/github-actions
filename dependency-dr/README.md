@@ -261,6 +261,13 @@ a package.
   downloads no tarball and runs no script. If the newest version doesn't
   resolve, it tries the newest one the current requirement allows.
 
+  `mix deps.update` keeps the lock line of a package the new version no
+  longer requires, and `mix deps.unlock --check-unused` then fails in CI.
+  Those lines are dropped here, worked out from the lock's own
+  requirement lists (`lib/unused.mjs`). Mix isn't asked: without the
+  project's dependencies fetched, `mix deps.unlock --unused` unlocks
+  everything an unfetched package requires.
+
   Mix evaluates the `mix.exs` of every package it fetches, so a release
   nobody has read can run code in this job. That's why it has a
   read-only token, no Claude credential and no App key, and why nothing
@@ -269,6 +276,11 @@ a package.
   and resolve's new files. The update is whatever differs between the two
   lockfiles. The manifest may change that one requirement and nothing
   else. Every package has to come from hex.pm or registry.npmjs.org.
+  A package may leave `mix.lock` only when the update orphaned it:
+  something the update changed used to require it, no entry requires it
+  now, no `mix.exs` names it, and hex.pm doesn't list it as a requirement
+  of any version the update brings in. Nothing pins a dropped package, so
+  a drop that isn't explained skips the update.
   Then it asks the registry about each package, applies `min-age-days`,
   and matches the update's digest against dependency-dr's pull requests and
   issues. Its artifact's name ends in a key made here, after the resolve
@@ -329,6 +341,11 @@ against the subscription's limits instead of a bill.
 - **Direct dependencies only.** A package you don't depend on directly is
   reviewed when a direct dependency's update moves it, and otherwise
   stays where the lockfile has it.
+- **A git dependency's requirements can't be read.** The lock doesn't
+  record them. When an update orphans a package in a lock that has git
+  entries, the package is dropped and the pull request warns that one of
+  them might still need it. If one does, `mix deps.get` locks it again at
+  the newest version, which `mix deps.get --check-locked` in CI catches.
 - **Public registries only.** An update that brings in anything from a
   private Hex repo, another npm registry, git or a path is skipped, and
   the job summary says so.

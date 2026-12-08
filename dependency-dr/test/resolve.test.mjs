@@ -72,6 +72,27 @@ test("mix: an update inside the requirement changes only mix.lock, pinned to the
   assert.deepEqual([read(dir, "mix.lock"), read(dir, "mix.exs")], [lock, exs]);
 });
 
+// `mix deps.update` leaves the line of a package nothing requires any
+// more, and `mix deps.unlock --check-unused` fails on it.
+test("mix: a package the update leaves with nothing requiring it is dropped from the lock", async () => {
+  const requiring = (name, version, apps) => hexLine(name, version).replace("[:mix], []", `[:mix], [${apps.map((a) => `{:${a}, "~> 1.0", [hex: :${a}, repo: "hexpm", optional: false]}`).join(", ")}]`);
+  const rest = hexLine("comeonin", "5.4.0") + hexLine("elixir_make", "0.9.0") + hexLine("mime", "2.0.7") + requiring("plug", "1.20.4", ["mime"]);
+  const lock = `%{\n${requiring("bcrypt_elixir", "3.3.2", ["comeonin", "elixir_make"])}${rest}}\n`;
+  const dir = project({ "mix.lock": lock, "mix.exs": mixExs(['{:bcrypt_elixir, "~> 3.0"}', '{:plug, "~> 1.14"}']), "deps/comeonin/mix.exs": "{:comeonin, path: \".\"}" });
+  const calls = [];
+  const run = (cmd, args, { cwd }) => {
+    calls.push([cmd, ...args].join(" "));
+    if (cmd === "elixir") return { status: 0, stdout: [dep("bcrypt_elixir", "~> 3.0"), dep("plug", "~> 1.14")].join("\n"), stderr: "" };
+    writeFileSync(join(cwd, "mix.lock"), `%{\n${requiring("bcrypt_elixir", "4.0.0", ["elixir_make"])}${rest}}\n`);
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  const { updates } = await resolveMix({ dir, run, hex: hex({ bcrypt_elixir: [["4.0.0", old]], plug: [["1.20.4", old]] }), cutoff });
+  assert.equal(updates[0].files["mix.lock"], `%{\n${requiring("bcrypt_elixir", "4.0.0", ["elixir_make"])}${rest.replace(hexLine("comeonin", "5.4.0"), "")}}\n`);
+  // Mix isn't asked: with the deps not fetched, it would unlock far more.
+  assert.deepEqual(calls, ["elixir " + calls[0].slice(7), "mix deps.update bcrypt_elixir"]);
+  assert.equal(read(dir, "mix.lock"), lock);
+});
+
 test("mix: an update past the requirement rewrites it in mix.exs", async () => {
   const exs = mixExs(['{:jason, "~> 1.2.0"}']);
   const dir = project({ "mix.lock": mixLock({ jason: "1.2.2" }), "mix.exs": exs });

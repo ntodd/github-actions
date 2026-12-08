@@ -90,6 +90,9 @@ export function hexClient({ http, api = "https://hex.pm/api", repo = "https://re
         provenance: false,
         installScripts: {},
         retired: r.retirement ? plain(r.retirement.message || r.retirement.reason || "retired") : null,
+        // The apps this release can't do without, which are the keys its
+        // requirements have in a mix.lock.
+        requires: Object.entries(r.requirements ?? {}).filter(([, q]) => !q?.optional).map(([name, q]) => String(q?.app ?? name)).sort(),
       };
     },
 
