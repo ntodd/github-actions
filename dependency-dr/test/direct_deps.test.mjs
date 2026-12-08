@@ -68,3 +68,8 @@ test("lists an umbrella's deps from each app's mix.exs", { skip: !hasElixir && "
   assert.deepEqual(deps.jason.map((d) => [d.file, d.requirement]).sort(), [["apps/a/mix.exs", "~> 1.2"], ["apps/b/mix.exs", "~> 1.4"]]);
   assert.equal(deps.a[0].kind, "other");
 });
+
+test("a mix.exs that raises fails with the exception, not a stack frame", { skip: !hasElixir && "no elixir" }, () => {
+  const dir = project({ "mix.exs": 'defmodule A.MixProject do\n  use Mix.Project\n\n  def project, do: [app: :a, version: System.fetch_env!("NO_SUCH_VERSION_VAR")]\nend\n' });
+  assert.throws(() => directDeps({ dir, run }), /couldn't list the project's dependencies: \*\* \(System\.EnvError\).*NO_SUCH_VERSION_VAR/);
+});

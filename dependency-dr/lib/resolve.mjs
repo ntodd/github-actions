@@ -16,6 +16,11 @@ export function run(cmd, args, { cwd, timeoutMs = 10 * 60_000 }) {
 
 export const lastLine = (text) => String(text).trim().split("\n").at(-1)?.trim().slice(0, 300) ?? "";
 
+// What went wrong, from mix's or elixir's output: the exception's own
+// line, "** (RuntimeError) ...", when there is one. The last line of an
+// Elixir failure is a stack frame.
+export const errorLine = (text) => String(text).split("\n").map((l) => l.trim()).find((l) => l.startsWith("** ("))?.slice(0, 300) ?? lastLine(text);
+
 // The ignore input: names, and names with the start of the versions to
 // skip, like "tailwindcss@4" for every 4.x. Returns ignore(name, version),
 // with ignore.all(name) for a name ignored outright.
