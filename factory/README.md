@@ -270,7 +270,16 @@ key as the `ANTHROPIC_API_KEY` secret:
 ```yaml
 worker:
   anthropic-base-url: https://litellm.example.com
+  anthropic-opus-model: claude-opus
+  anthropic-sonnet-model: claude-sonnet
+  anthropic-haiku-model: claude-haiku
 ```
+
+Claude Code turns `opus`, `sonnet` and `haiku` into Anthropic's model ids,
+and a proxy that routes only its own names rejects those. The three
+`anthropic-*-model` settings are the proxy's names. Set all three, because
+subagents ask for a model of their own (Explore asks for haiku). Only the
+aliases are mapped: a full model id in `worker.model` is sent as it is.
 
 It has to be a plain `http(s)` URL without credentials or a query. Only the
 step that runs the worker gets it, and `environment.values` can't set it.

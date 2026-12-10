@@ -108,6 +108,18 @@ on:
         description: The URL of an Anthropic-compatible proxy (LiteLLM, say) for Claude Code to call instead of Anthropic's API. Pass the proxy's key as the ANTHROPIC_API_KEY secret. Empty calls Anthropic.
         type: string
         default: ""
+      anthropic-opus-model:
+        description: The model name Claude Code sends when it's asked for opus, for a proxy that routes its own names (claude-opus, say) and rejects Anthropic's model ids. Empty sends Anthropic's.
+        type: string
+        default: ""
+      anthropic-sonnet-model:
+        description: The model name Claude Code sends when it's asked for sonnet, for a proxy that routes its own names (claude-sonnet, say) and rejects Anthropic's model ids. Empty sends Anthropic's.
+        type: string
+        default: ""
+      anthropic-haiku-model:
+        description: The model name Claude Code sends when it's asked for haiku, for a proxy that routes its own names (claude-haiku, say) and rejects Anthropic's model ids. Empty sends Anthropic's.
+        type: string
+        default: ""
       transcripts:
         description: Upload Claude's session transcripts as an artifact. auto does it for private repos only.
         type: string
@@ -315,6 +327,9 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_BASE_URL: ${{ inputs.anthropic-base-url }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ inputs.anthropic-opus-model }}
+          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ inputs.anthropic-sonnet-model }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ inputs.anthropic-haiku-model }}
           AGENT_APP_ID: ${{ inputs.app-id }}
           AGENT_ISSUE: ${{ steps.gate.outputs.issue }}
           AGENT_LABEL: ${{ inputs.label }}
@@ -331,6 +346,9 @@ jobs:
         run: |
           [ -n "$ANTHROPIC_API_KEY" ] || unset ANTHROPIC_API_KEY
           [ -n "$ANTHROPIC_BASE_URL" ] || unset ANTHROPIC_BASE_URL
+          [ -n "$ANTHROPIC_DEFAULT_OPUS_MODEL" ] || unset ANTHROPIC_DEFAULT_OPUS_MODEL
+          [ -n "$ANTHROPIC_DEFAULT_SONNET_MODEL" ] || unset ANTHROPIC_DEFAULT_SONNET_MODEL
+          [ -n "$ANTHROPIC_DEFAULT_HAIKU_MODEL" ] || unset ANTHROPIC_DEFAULT_HAIKU_MODEL
           [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || unset CLAUDE_CODE_OAUTH_TOKEN
           node "$AGENT_TOOLS/agent-ready/run/index.mjs"
 

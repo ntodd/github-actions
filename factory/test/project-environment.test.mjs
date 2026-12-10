@@ -190,3 +190,17 @@ test("the worker's Anthropic base URL comes from the claimed config and reaches 
   const control = readFileSync(new URL("../control/index.mjs", import.meta.url), "utf8");
   assert.match(control, /anthropic_base_url: config\.worker\.anthropicBaseUrl/);
 });
+
+test("the worker's model alias names come from the claimed config and reach the step that runs Claude and nothing else", () => {
+  const workflow = parseDocument(readFileSync(new URL("../../.github/workflows/factory-runtime.yml", import.meta.url), "utf8")).toJS();
+  const steps = Object.values(workflow.jobs).flatMap((job) => job.steps);
+  const withNames = steps.filter((s) => /ANTHROPIC_DEFAULT_|anthropic_\w+_model/.test(JSON.stringify(s)));
+  assert.equal(withNames.length, 1);
+  assert.equal(withNames[0].name, "Prepare the proposal on Crew");
+  const control = readFileSync(new URL("../control/index.mjs", import.meta.url), "utf8");
+  for (const alias of ["opus", "sonnet", "haiku"]) {
+    assert.equal(workflow.jobs.control.outputs[`anthropic_${alias}_model`], `\${{ steps.control.outputs.anthropic_${alias}_model }}`);
+    assert.equal(withNames[0].env[`ANTHROPIC_DEFAULT_${alias.toUpperCase()}_MODEL`], `\${{ needs.control.outputs.anthropic_${alias}_model }}`);
+    assert.ok(control.includes(`anthropic_${alias}_model: config.worker.anthropicModels.${alias}`), alias);
+  }
+});

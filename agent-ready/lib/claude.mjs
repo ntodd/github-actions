@@ -27,8 +27,8 @@ export function claudeRunner({ bin = "claude", sessionId, stateDir, cwd, model, 
   // A resumed session's result reports the session's running cost.
   let spent = 0;
   // An input left empty arrives as an empty variable. Don't hand Claude an
-  // empty URL to call.
-  const base = Object.fromEntries(Object.entries(env).filter(([k, v]) => !WITHHELD.some((re) => re.test(k)) && !(k === "ANTHROPIC_BASE_URL" && !v)));
+  // empty URL to call or an empty model name.
+  const base = Object.fromEntries(Object.entries(env).filter(([k, v]) => !WITHHELD.some((re) => re.test(k)) && !(/^ANTHROPIC_(BASE_URL|DEFAULT_(OPUS|SONNET|HAIKU)_MODEL)$/.test(k) && !v)));
   const files = { outcome: join(stateDir, "outcome.json"), comment: join(stateDir, "comment.md"), report: join(stateDir, "report.md") };
 
   const invoke = (prompt, token, phase, limit) =>

@@ -95,6 +95,18 @@ on:
         description: The URL of an Anthropic-compatible proxy (LiteLLM, say) for Claude Code to call instead of Anthropic's API. Pass the proxy's key as the ANTHROPIC_API_KEY secret. Empty calls Anthropic.
         type: string
         default: ""
+      anthropic-opus-model:
+        description: The model name Claude Code sends when it's asked for opus, for a proxy that routes its own names (claude-opus, say) and rejects Anthropic's model ids. Empty sends Anthropic's.
+        type: string
+        default: ""
+      anthropic-sonnet-model:
+        description: The model name Claude Code sends when it's asked for sonnet, for a proxy that routes its own names (claude-sonnet, say) and rejects Anthropic's model ids. Empty sends Anthropic's.
+        type: string
+        default: ""
+      anthropic-haiku-model:
+        description: The model name Claude Code sends when it's asked for haiku, for a proxy that routes its own names (claude-haiku, say) and rejects Anthropic's model ids. Empty sends Anthropic's.
+        type: string
+        default: ""
       max-budget-usd:
         description: Claude Code stops the vetting of one update that would spend more.
         type: number
@@ -365,6 +377,9 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_BASE_URL: ${{ inputs.anthropic-base-url }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ inputs.anthropic-opus-model }}
+          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ inputs.anthropic-sonnet-model }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ inputs.anthropic-haiku-model }}
           DEPENDENCY_DR_PLAN: ${{ runner.temp }}/dependency-dr/plan
           DEPENDENCY_DR_ID: ${{ matrix.id }}
           DEPENDENCY_DR_WORK: ${{ runner.temp }}/dependency-dr/work

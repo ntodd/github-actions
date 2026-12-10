@@ -39,6 +39,17 @@ test("the worker's Anthropic base URL is optional and has to be a plain http(s) 
   assert.throws(() => parseConfig("trusted-users: [ntodd]\nworker: {anthropic-base-url: 4000}"), ConfigError);
 });
 
+test("the worker's model alias names are optional and have to look like model names", () => {
+  const none = parseConfig("trusted-users: [ntodd]").worker.anthropicModels;
+  assert.deepEqual(none, { opus: "", sonnet: "", haiku: "" });
+  const config = parseConfig("trusted-users: [ntodd]\nworker: {anthropic-opus-model: claude-opus, anthropic-haiku-model: bedrock/claude-haiku:1}");
+  assert.deepEqual(config.worker.anthropicModels, { opus: "claude-opus", sonnet: "", haiku: "bedrock/claude-haiku:1" });
+  for (const name of ["", "claude opus", "${{ secrets.KEY }}", "-claude-opus", "claude-opus\\nX=1", "a".repeat(257)]) {
+    assert.throws(() => parseConfig(`trusted-users: [ntodd]\nworker: {anthropic-sonnet-model: "${name}"}`), ConfigError, name);
+  }
+  assert.throws(() => parseConfig("trusted-users: [ntodd]\nworker: {anthropic-opus-model: 5}"), ConfigError);
+});
+
 test("config loading pins content to the default branch commit rather than event or PR refs", async () => {
   const calls = [];
   const sha = "a".repeat(40);

@@ -12,7 +12,7 @@ const STUB = `#!/usr/bin/env bash
 {
   printf 'ARG %s\\n' "$@"
   printf 'STDIN %s\\n' "$(cat)"
-  env | grep -E '^(GITHUB_TOKEN|GH_TOKEN|ACTIONS_RUNTIME_TOKEN|INPUT_[A-Z]+|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|ANTHROPIC_BASE_URL)=' | sort | sed 's/^/ENV /'
+  env | grep -E '^(GITHUB_TOKEN|GH_TOKEN|ACTIONS_RUNTIME_TOKEN|INPUT_[A-Z]+|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|ANTHROPIC_BASE_URL|ANTHROPIC_DEFAULT_[A-Z]+_MODEL)=' | sort | sed 's/^/ENV /'
   env | grep -E '^GIT_CONFIG_' | sort | sed 's/^/GIT /'
   git config --get safe.bareRepository | sed 's/^/GITCFG /'
 } > "$STUB_LOG"
@@ -37,6 +37,9 @@ function setup(reply) {
     CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-secret",
     ANTHROPIC_API_KEY: "",
     ANTHROPIC_BASE_URL: "",
+    ANTHROPIC_DEFAULT_OPUS_MODEL: "",
+    ANTHROPIC_DEFAULT_SONNET_MODEL: "",
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: "",
   };
   return { dir, bin, log, env };
 }
@@ -108,6 +111,21 @@ test("an empty ANTHROPIC_BASE_URL is left out, and a proxy's URL goes through wi
   await run(proxied);
   const env = logged(proxied).split("\n").filter((l) => l.startsWith("ENV "));
   assert.deepEqual(env, ["ENV ANTHROPIC_API_KEY=sk-litellm-virtual", "ENV ANTHROPIC_BASE_URL=https://litellm.example.com"]);
+});
+
+// A proxy routes its own model names, so the caller says what opus, sonnet
+// and haiku mean there. Claude Code reads these three for that, and an
+// input left empty mustn't reach it as a model name.
+test("empty model alias variables are left out, and the proxy's names go through", async () => {
+  const s = setup(ok);
+  await run(s);
+  assert.ok(!logged(s).includes("ANTHROPIC_DEFAULT_"));
+
+  const mapped = setup(ok);
+  Object.assign(mapped.env, { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus", ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku" });
+  await run(mapped);
+  const env = logged(mapped).split("\n").filter((l) => l.startsWith("ENV "));
+  assert.deepEqual(env, ["ENV ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku", "ENV ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus"]);
 });
 
 test("a run with no structured output fails and says why", async () => {

@@ -185,6 +185,14 @@ test("a worker gets the proxy's URL with its key, and no empty URL", () => {
   assert.equal("ANTHROPIC_BASE_URL" in workerEnvironment({ ...parent, ANTHROPIC_BASE_URL: "" }, "read-only"), false);
 });
 
+test("a worker gets the proxy's model names, and no empty ones", () => {
+  const env = workerEnvironment({ PATH: "/bin", HOME: "/home/test", ANTHROPIC_API_KEY: "sk-litellm-virtual",
+    ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus", ANTHROPIC_DEFAULT_SONNET_MODEL: "", ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku",
+    ANTHROPIC_MODEL: "not-kept" }, "read-only");
+  assert.deepEqual(Object.keys(env).filter((k) => k.startsWith("ANTHROPIC_")).sort(), ["ANTHROPIC_API_KEY", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL"]);
+  assert.equal(env.ANTHROPIC_DEFAULT_OPUS_MODEL, "claude-opus");
+});
+
 test("a rerun with another attempt cannot reuse an operation's claimed ownership", async (t) => {
   const f = fixture(t);
   f.args.run = { id: "100", attempt: 2 };
