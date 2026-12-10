@@ -40,8 +40,9 @@ export function runClaude({ bin = "claude", cwd, inputDir, systemFile, prompt, s
   if (model) args.push("--model", model);
   if (effort) args.push("--effort", effort);
 
-  // An unset secret arrives as an empty variable. Don't hand Claude an empty key.
-  const childEnv = Object.fromEntries(Object.entries(env).filter(([k, v]) => !WITHHELD.some((re) => re.test(k)) && !(/^(ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)$/.test(k) && !v)));
+  // An unset secret or input arrives as an empty variable. Don't hand
+  // Claude an empty key, or an empty URL to call.
+  const childEnv = Object.fromEntries(Object.entries(env).filter(([k, v]) => !WITHHELD.some((re) => re.test(k)) && !(/^(ANTHROPIC_API_KEY|ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN)$/.test(k) && !v)));
   // The checkout has no .git, but a pull request can add files git takes
   // for a bare repository, and a repository's config can run commands.
   // Git started by Claude Code or a subagent refuses one it wasn't pointed at.

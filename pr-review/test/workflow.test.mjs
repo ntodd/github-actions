@@ -23,3 +23,14 @@ test("every job that runs node sets it up first, since Crew's image has none", (
     assert.ok(setup >= 0 && setup < runs, `${name} runs node without actions/setup-node before it`);
   }
 });
+
+test("anthropic-base-url is an input that reaches the step that runs Claude and nothing else", () => {
+  const all = jobs(workflow);
+  const inputs = workflow.slice(workflow.indexOf("    inputs:\n"), workflow.indexOf("    secrets:\n"));
+  assert.match(inputs, /\n {6}anthropic-base-url:\n {8}description: .*\n {8}type: string\n {8}default: ""\n/);
+  for (const name of ["start", "post"]) assert.ok(!/ANTHROPIC_BASE_URL|inputs\.anthropic-base-url/.test(all[name]), name);
+  const withUrl = all.review.split(/\n {6}- /).filter((s) => /ANTHROPIC_BASE_URL|inputs\.anthropic-base-url/.test(s));
+  assert.equal(withUrl.length, 1);
+  assert.match(withUrl[0], /^name: Review\n/);
+  assert.match(withUrl[0], /\n {10}ANTHROPIC_BASE_URL: \$\{\{ inputs\.anthropic-base-url \}\}\n/);
+});
