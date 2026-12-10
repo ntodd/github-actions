@@ -21,7 +21,7 @@ export function leaks(output, secrets) {
   return secrets.some((s) => typeof s === "string" && s.length >= 8 && text.includes(s));
 }
 
-export function runClaude({ bin = "claude", cwd, inputDir, systemFile, prompt, schema, model, effort, maxTurns, maxBudget, timeoutMs, env, spawn = nodeSpawn, log = console.log }) {
+export function runClaude({ bin = "claude", cwd, inputDir, systemFile, prompt, schema, model, effort, maxTurns, maxBudget, timeoutMs, env, what = "the review", spawn = nodeSpawn, log = console.log }) {
   const args = [
     "-p",
     "--output-format", "json",
@@ -65,7 +65,7 @@ export function runClaude({ bin = "claude", cwd, inputDir, systemFile, prompt, s
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (timedOut) return reject(new Error(`the review timed out after ${Math.round(timeoutMs / 60_000)} minutes`));
+      if (timedOut) return reject(new Error(`${what} timed out after ${Math.round(timeoutMs / 60_000)} minutes`));
       let result;
       try {
         result = JSON.parse(stdout);
@@ -77,7 +77,7 @@ export function runClaude({ bin = "claude", cwd, inputDir, systemFile, prompt, s
       const cost = Number(result.total_cost_usd ?? 0);
       const turns = Number(result.num_turns ?? 0);
       if (!result.structured_output) {
-        return reject(new Error(`the review ended without an answer (${result.subtype ?? "no subtype"}, exit ${code}, ${turns} turns, $${cost.toFixed(2)})`));
+        return reject(new Error(`${what} ended without an answer (${result.subtype ?? "no subtype"}, exit ${code}, ${turns} turns, $${cost.toFixed(2)})`));
       }
       resolve({ output: result.structured_output, cost, turns });
     });

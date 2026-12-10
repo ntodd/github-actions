@@ -9,6 +9,10 @@ The review comes back as one GitHub review from `github-actions[bot]`:
 inline comments on the changed lines, and a summary with anything that
 didn't fit on a changed line. It never approves or requests changes.
 
+Two Claude runs make it. The **line review** reads the changes for bugs.
+The **design pass** then asks whether the approach fits the codebase, and
+each of its findings gets a thread of its own, labelled "Design".
+
 ## Use
 
 ```yaml
@@ -80,6 +84,11 @@ change the reviewer: a tag named `main` would win over the branch.
   pull request again.
 - **Nothing new:** a request on the commit that was last reviewed gets
   "Nothing new to review" and no Claude run.
+- **The design pass** runs on the first review. On a later request it runs
+  again only when at least `design-rereview-lines` lines (300, added plus
+  removed) changed since the last review, and then only over those
+  changes. Under that, a later request raises no new design findings and
+  only checks where the open design threads stand.
 - **Too big:** a pull request changing more than `max-changed-lines`
   lines (2,000, added plus removed) gets a note instead of a review.
 - **During a review:** the request waits for the running review, then
@@ -111,6 +120,12 @@ works the way yours does locally: parallel reviewers, then a check of
 each finding before it's reported. pr-review's prompt replaces only the
 skill's output section.
 
+The design pass gets the same layers under a prompt of its own
+([`prompts/design-system.md`](prompts/design-system.md)), and the repo's
+`REVIEW.md` is its rubric. It's told to follow the section headed "How to
+review here", so that's where to say how the codebase does things: which
+module owns what, which pattern new code should copy.
+
 A `REVIEW.md` is plain markdown. For example:
 
 ```markdown
@@ -118,6 +133,11 @@ A `REVIEW.md` is plain markdown. For example:
 - A bug fix needs a test that fails without it. Flag one that has none.
 - In tests, flag `async: true` on a test that touches global state.
 - Ignore everything under `priv/static/`.
+
+## How to review here
+
+- Queries live in context modules. A LiveView that calls `Repo` is a finding.
+- Background work goes through Oban, like `MyApp.Workers.Sync`.
 ```
 
 The repo's files come from the default branch, never the pull request or
@@ -140,10 +160,14 @@ repo is public if `ntodd/dotfiles` is, and so is its `REVIEW.md`.
 | `anthropic-base-url` | | An Anthropic-compatible proxy for Claude Code to call, with the proxy's key as `ANTHROPIC_API_KEY`. Empty calls Anthropic. |
 | `anthropic-opus-model`, `anthropic-sonnet-model`, `anthropic-haiku-model` | | What the proxy calls each model, like `claude-opus`. Claude Code sends that name where it would send Anthropic's model id. |
 | `max-budget-usd` | `10` | Claude Code stops a review that would spend more, by its own estimate. |
-| `max-turns` | `80` | |
+| `max-turns` | `80` | For the line review and the design pass, each. |
+| `design-model` | `model` | The design pass's model. |
+| `design-effort` | `effort` | The design pass's effort. |
+| `design-max-budget-usd` | `10` | Claude Code stops a design pass that would spend more. Apart from `max-budget-usd`. |
+| `design-rereview-lines` | `300` | A later request runs the design pass again when at least this many lines changed since the last review. `0` runs it on every request. |
 | `max-nits` | `5` | The most nits one review posts. |
 | `max-findings` | `15` | The most findings one review posts, nits included. |
-| `timeout-minutes` | `30` | For the review job. |
+| `timeout-minutes` | `45` | For the review job. With a design pass to come, the line review gets 60% of it and the design pass what's left. |
 | `claude-config` | `ntodd/dotfiles` | The repo with your Claude Code config. Empty uses none. |
 | `claude-config-path` | `claude` | Its directory in that repo. |
 | `claude-config-ref` | `main` | |
@@ -169,6 +193,57 @@ in the review's body with its file and line. If GitHub refuses an inline
 comment, which fails the whole review, the review is posted again with
 every finding in the body.
 
+### Design findings
+
+The design pass asks four things: is this the simplest fit for the
+problem, does the codebase already have it, how does the closest sibling
+feature do it, and what does it cost under real load. It reads past the
+diff to answer them: callers, the modules the change touches, and their
+siblings.
+
+Each finding is a thread of its own, never only a paragraph in the
+review's body, so it can be answered and resolved:
+
+```markdown
+**Design:** A second retry loop
+
+`fetch_all/1` hand-rolls backoff with its own sleep and attempt count.
+
+**Precedent:** `lib/http/backoff.ex`. `Backoff.run/2` already does this, with jitter.
+
+**Instead:** `Backoff.run(fn -> fetch(url) end, max: 3)`
+
+**Size of the change:** small.
+```
+
+- **Evidence is required, and code checks it.** A finding has a `cost`,
+  with a sentence naming it, or a `precedent`, with the path of the
+  existing pattern. One with neither is dropped. So is one whose precedent
+  path isn't a tracked file or directory on the head commit.
+- **Where it goes.** On the changed line that best shows the problem.
+  When no changed line fits, on the file. GitHub's review endpoint can't
+  carry a comment on a file, so those are posted one by one after the
+  review. A finding on a file the pull request doesn't change has no
+  thread to go in and is dropped.
+- **No repeats.** The design pass runs after the line review and is told
+  what that found. Code also drops a design finding that sits on the same
+  lines as a line finding with much the same title, and one that already
+  has a thread.
+- **At most five**, important ones first. `Design (nit)` marks the rest.
+- **Later requests.** Each open design thread gets a status: fixed, by
+  the code as it is now, accepted, when a reply gives a reason that holds,
+  or still open. Fixed and accepted threads get a reply saying so and
+  aren't checked again. An open one gets a reply only when someone is
+  waiting for an answer. Threads you resolve are left alone. Nothing here
+  resolves a thread for you.
+- **If the design pass fails**, the line review is still posted, with a
+  line saying so, and the next review runs the design pass again.
+
+Each design comment ends with a hidden marker,
+`<!-- pr-review design id=d-… -->`. The id comes from the finding's file
+and title, so it's the same however the rest is worded. It's there for
+later tooling to find a finding by, and its format won't change.
+
 Mentions outside code go in backticks, so a review that talks about
 `@spec` pings nobody. Suggestion blocks become plain code blocks, so
 nothing in a review can be committed with one click.
@@ -183,7 +258,9 @@ start ─▶ review ─▶ post
   isn't a fork's, takes the label off, rereads the pull request, applies
   the size limit, and works out where to review from. It gathers the
   earlier inline findings and their replies into `context.json`. Its token
-  can write pull requests. It has no Claude credential.
+  can write pull requests. It has no Claude credential. It also gathers
+  the open design threads, and asks GitHub's GraphQL API which threads
+  are resolved, since REST doesn't say.
 - **review** (`review/`) checks out the tools and the config first and
   moves them out of the workspace, then checks out the head commit and
   deletes every `CLAUDE.md`, `AGENTS.md`, `REVIEW.md`, `.claude/` and
@@ -201,15 +278,25 @@ start ─▶ review ─▶ post
   written, so nothing can check the pull request's agent config out
   again. Git refuses any bare repository the pull request might plant
   (`safe.bareRepository=explicit`, git 2.38 or newer). An answer that contains the Claude credential isn't passed on.
+
+  The design pass is a second run in the same job, under the same limits,
+  with its own prompt and [`design-schema.json`](design-schema.json). Its
+  findings are checked here, where the head commit's file list is, before
+  the post job sees them.
 - **post** (`post/`) posts the review with `pull-requests: write` and no
-  Claude credential, or a note that the review failed.
+  Claude credential, or a note that the review failed. Then it posts the
+  design findings that go on a file, and the replies in the design
+  threads. One of those failing is a warning in the log, since the review
+  is already up.
 
 ## Costs
 
 A review boots three runners. On Crew that's VM time and nothing else.
-Claude runs only in the review job, only when the label was added, and
-stops at `max-budget-usd`. With an OAuth token the spend counts against
-the subscription's limits instead of a bill.
+Claude runs only in the review job, only when the label was added. The
+line review stops at `max-budget-usd` and the design pass at
+`design-max-budget-usd`, so a first review can spend both. With an OAuth
+token the spend counts against the subscription's limits instead of a
+bill.
 
 The cost in the job summary, and the figure `max-budget-usd` stops at, are
 Claude Code's own estimate from the tokens it used at Anthropic's list
@@ -225,5 +312,12 @@ own limits for that.
   request's own changed lines.
 - It doesn't resolve its old threads when they're fixed. Replies on them
   are passed to the next review.
+- A design pass that fails can't be retried on the same commit: a request
+  with nothing new gets "Nothing new to review". It runs with the next
+  review after a push.
+- A pull request first reviewed before the design pass existed gets a
+  design pass over the whole pull request at its next review.
+- On a re-review past `design-rereview-lines`, new design threads only go
+  on files that changed since the last review.
 - A fork's pull request is never reviewed. Its run gets a read-only token
   and no secrets.

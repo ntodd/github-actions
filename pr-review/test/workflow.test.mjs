@@ -47,3 +47,27 @@ test("the model alias inputs reach the step that runs Claude and nothing else", 
     assert.ok(withNames[0].includes(`\n          ANTHROPIC_DEFAULT_${alias.toUpperCase()}_MODEL: \${{ inputs.anthropic-${alias}-model }}\n`), alias);
   }
 });
+
+test("the design pass has its own model, effort, budget and re-review threshold, and they reach only the step that runs Claude", () => {
+  const all = jobs(workflow);
+  const inputs = workflow.slice(workflow.indexOf("    inputs:\n"), workflow.indexOf("    secrets:\n"));
+  assert.match(inputs, /\n {6}design-model:\n {8}description: .*\n {8}type: string\n {8}default: ""\n/);
+  assert.match(inputs, /\n {6}design-effort:\n {8}description: .*\n {8}type: string\n {8}default: ""\n/);
+  assert.match(inputs, /\n {6}design-max-budget-usd:\n {8}description: .*\n {8}type: number\n {8}default: 10\n/);
+  assert.match(inputs, /\n {6}design-rereview-lines:\n {8}description: .*\n {8}type: number\n {8}default: 300\n/);
+  for (const name of ["start", "post"]) assert.ok(!/inputs\.design-/.test(all[name]), name);
+  const step = all.review.split(/\n {6}- /).filter((s) => /inputs\.design-/.test(s));
+  assert.equal(step.length, 1);
+  assert.match(step[0], /^name: Review\n/);
+  for (const [name, input] of [["MODEL", "model"], ["EFFORT", "effort"], ["MAX_BUDGET", "max-budget-usd"], ["LINES", "rereview-lines"]]) {
+    assert.ok(step[0].includes(`\n          PR_REVIEW_DESIGN_${name}: \${{ inputs.design-${input} }}\n`), name);
+  }
+  // The same step has the proxy and the model names, so the design run shares them.
+  assert.match(step[0], /ANTHROPIC_BASE_URL: /);
+  assert.match(step[0], /ANTHROPIC_DEFAULT_HAIKU_MODEL: /);
+});
+
+test("the review job has time for two runs", () => {
+  const inputs = workflow.slice(workflow.indexOf("    inputs:\n"), workflow.indexOf("    secrets:\n"));
+  assert.match(inputs, /\n {6}timeout-minutes:\n {8}description: .*\n {8}type: number\n {8}default: 45\n/);
+});

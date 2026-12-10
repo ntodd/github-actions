@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runStart } from "../lib/start.mjs";
 import { COMMENT_MARKER } from "../lib/review.mjs";
+import { designMarker, designedMarker, statusMarker } from "../lib/design.mjs";
 
 const REPO = "ntodd/crew";
 const HEAD = "c".repeat(40);
@@ -31,8 +32,8 @@ const pull = (over = {}) => ({
 });
 
 class FakeGitHub {
-  constructor({ pr = pull(), reviews = [], comments = [], compare = "ahead", labelGone = false } = {}) {
-    Object.assign(this, { pr, reviews, comments, compareStatus: compare, labelGone });
+  constructor({ pr = pull(), reviews = [], comments = [], compare = "ahead", labelGone = false, resolved = [] } = {}) {
+    Object.assign(this, { pr, reviews, comments, compareStatus: compare, labelGone, resolved });
     this.calls = [];
   }
   async removeLabel(n, name) {
@@ -57,6 +58,11 @@ class FakeGitHub {
   async compare(a, b) {
     this.calls.push(["compare", a, b]);
     return this.compareStatus;
+  }
+  async resolvedThreads(n) {
+    this.calls.push(["resolvedThreads", n]);
+    if (this.resolved instanceof Error) throw this.resolved;
+    return new Set(this.resolved);
   }
 }
 
@@ -190,4 +196,81 @@ test("a marker only counts on a review of the commit it names", async () => {
   const out = await start(gh);
   assert.equal(out.run, true);
   assert.equal(out.context.since, "");
+});
+
+const D1 = "d-000000000001";
+const D2 = "d-000000000002";
+const design = (id, n, over = {}) => ({ id: n, user: { login: BOT }, path: "lib/a.ex", line: 12, body: `**Design:** Finding ${n}\n\nWhy.\n\n${designMarker(id)}`, ...over });
+
+test("a pull request counts as designed once a review says a design pass finished on its commit", async () => {
+  const designed = (reviews) => start(new FakeGitHub({ pr: pull({ head: { sha: "f".repeat(40), repo: { full_name: REPO } } }), reviews })).then((out) => out.context.designed);
+  const body = `Review\n\n${designedMarker(OLD)}\n\n<!-- pr-review sha=${OLD} -->`;
+  assert.equal(await designed([]), false);
+  assert.equal(await designed([review(OLD)]), false);
+  assert.equal(await designed([review(OLD, { body })]), true);
+  // Someone else quoting the marker, or the marker on another commit's review, doesn't count.
+  assert.equal(await designed([review(OLD, { body, user: { login: "mallory" } })]), false);
+  assert.equal(await designed([review(OLD, { body: `Review\n\n${designedMarker(HEAD)}\n\n<!-- pr-review sha=${OLD} -->` })]), false);
+});
+
+test("open design threads come with their ids, comment ids and replies, and stay out of the line review's findings", async () => {
+  const gh = new FakeGitHub({
+    comments: [
+      design(D1, 1),
+      { id: 2, user: { login: "ntodd" }, in_reply_to_id: 1, body: "We need the jitter here." },
+      { id: 3, user: { login: BOT }, in_reply_to_id: 1, body: `**Design:** still open. Backoff has jitter.\n\n${statusMarker("open", D1)}` },
+      design(D2, 4, { path: "lib/b.ex", line: null, original_line: null, subject_type: "file" }),
+      { id: 5, user: { login: "mallory" }, path: "lib/c.ex", line: 1, body: `Mine\n\n${designMarker("d-000000000003")}` },
+      { id: 6, user: { login: BOT }, path: "lib/d.ex", line: null, original_line: 9, body: `**Important:** Crash\n\nIt crashes.\n\n${COMMENT_MARKER}` },
+    ],
+  });
+  const out = await start(gh);
+  assert.deepEqual(out.context.designThreads, [
+    {
+      id: D1,
+      commentId: 1,
+      path: "lib/a.ex",
+      line: 12,
+      outdated: false,
+      body: "**Design:** Finding 1\n\nWhy.",
+      replies: [
+        { author: "ntodd", ours: false, body: "We need the jitter here." },
+        { author: BOT, ours: true, body: "**Design:** still open. Backoff has jitter." },
+      ],
+    },
+    { id: D2, commentId: 4, path: "lib/b.ex", line: null, outdated: false, body: "**Design:** Finding 4\n\nWhy.", replies: [] },
+  ]);
+  assert.deepEqual(out.context.previous.map((p) => p.path), ["lib/d.ex"]);
+});
+
+test("a design thread that's resolved, or that the bot already called fixed or accepted, isn't asked about again", async () => {
+  const D3 = "d-000000000003";
+  const gh = new FakeGitHub({
+    resolved: [1],
+    comments: [
+      design(D1, 1),
+      design(D2, 2),
+      { id: 3, user: { login: BOT }, in_reply_to_id: 2, body: `**Design:** addressed.\n\n${statusMarker("fixed", D2)}` },
+      design(D3, 4),
+      // Only the bot's own status counts.
+      { id: 5, user: { login: "mallory" }, in_reply_to_id: 4, body: statusMarker("accepted", D3) },
+    ],
+  });
+  const out = await start(gh);
+  assert.deepEqual(out.context.designThreads.map((t) => t.id), [D3]);
+});
+
+test("when the resolved threads can't be read, every open design thread is asked about", async () => {
+  const gh = new FakeGitHub({ resolved: new Error("GraphQL 502"), comments: [design(D1, 1)] });
+  const lines = [];
+  const out = await start(gh, { log: (l) => lines.push(l) });
+  assert.deepEqual(out.context.designThreads.map((t) => t.id), [D1]);
+  assert.match(lines.join("\n"), /GraphQL 502/);
+});
+
+test("a pull request with no design threads doesn't ask GitHub which are resolved", async () => {
+  const gh = new FakeGitHub();
+  const out = await start(gh);
+  assert.deepEqual(out.context.designThreads, []);
+  assert.ok(!names(gh).includes("resolvedThreads"));
 });

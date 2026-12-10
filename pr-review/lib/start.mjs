@@ -2,7 +2,8 @@
 // review needs. The label comes off first, so adding it again is how to
 // ask for another review, and a failed run can't loop.
 
-import { markedSha, COMMENT_MARKER } from "./review.mjs";
+import { designId, designStatus, designedSha } from "./design.mjs";
+import { markedSha, unmarked, COMMENT_MARKER } from "./review.mjs";
 
 export const BOT = "github-actions[bot]";
 const MAX_PREVIOUS = 50;
@@ -24,14 +25,47 @@ function previousFindings(comments) {
   }));
 }
 
+// The bot's design findings whose threads are still open: not resolved,
+// and not ones the bot already called fixed or accepted. Each has its own
+// thread, so a later review can ask where it stands.
+async function designThreads(gh, number, comments, log) {
+  const ours = comments.filter((c) => c.user?.login === BOT && !c.in_reply_to_id && designId(c.body));
+  if (!ours.length) return [];
+  let resolved = new Set();
+  try {
+    resolved = await gh.resolvedThreads(number);
+  } catch (e) {
+    log(`::warning::Couldn't read which review threads are resolved, so every open design thread is checked: ${e.message}`);
+  }
+  const threads = [];
+  for (const c of ours) {
+    const replies = comments.filter((r) => r.in_reply_to_id === c.id);
+    const settled = replies.some((r) => r.user?.login === BOT && ["fixed", "accepted"].includes(designStatus(r.body)?.status));
+    if (resolved.has(c.id) || settled) continue;
+    const onFile = c.subject_type === "file";
+    threads.push({
+      id: designId(c.body),
+      commentId: c.id,
+      path: c.path,
+      line: onFile ? null : (c.line ?? c.original_line ?? null),
+      outdated: !onFile && c.line == null,
+      body: unmarked(c.body),
+      replies: replies.map((r) => ({ author: r.user?.login ?? "ghost", ours: r.user?.login === BOT, body: unmarked(r.body) })),
+    });
+  }
+  return threads.slice(-MAX_PREVIOUS);
+}
+
+// The marker has to name the commit GitHub has the review on.
+const ourReviews = (reviews) => reviews.filter((r) => r.user?.login === BOT && markedSha(r.body) && markedSha(r.body) === r.commit_id);
+
 function lastReviewed(reviews) {
-  // The marker has to name the commit GitHub has the review on.
-  const ours = reviews.filter((r) => r.user?.login === BOT && markedSha(r.body) && markedSha(r.body) === r.commit_id);
+  const ours = ourReviews(reviews);
   ours.sort((a, b) => String(a.submitted_at).localeCompare(String(b.submitted_at)));
   return ours.length ? markedSha(ours.at(-1).body) : null;
 }
 
-export async function runStart({ gh, repo, event, label, trustedUsers, maxLines, hasToken }) {
+export async function runStart({ gh, repo, event, label, trustedUsers, maxLines, hasToken, log = console.log }) {
   if (event.action !== "labeled" || event.label?.name !== label) return skip(`not the ${label} label`);
   const number = event.pull_request?.number;
   // A fork's run has a read-only token and no secrets.
@@ -62,13 +96,15 @@ export async function runStart({ gh, repo, event, label, trustedUsers, maxLines,
   }
 
   const head = pr.head.sha;
-  const last = lastReviewed(await gh.listReviews(number));
+  const reviews = await gh.listReviews(number);
+  const last = lastReviewed(reviews);
   if (last === head) {
     await gh.comment(number, `Nothing new to review since \`${short(head)}\`.`);
     return skip("nothing new");
   }
   // Review from the last reviewed commit only while the branch still has it.
   const since = last && (await gh.compare(last, head)) === "ahead" ? last : "";
+  const comments = await gh.listReviewComments(number);
 
   return {
     run: true,
@@ -85,7 +121,10 @@ export async function runStart({ gh, repo, event, label, trustedUsers, maxLines,
         headSha: head,
       },
       since,
-      previous: previousFindings(await gh.listReviewComments(number)),
+      previous: previousFindings(comments),
+      // Whether a design pass has finished on this pull request before.
+      designed: ourReviews(reviews).some((r) => designedSha(r.body) === r.commit_id),
+      designThreads: await designThreads(gh, number, comments, log),
     },
   };
 }
