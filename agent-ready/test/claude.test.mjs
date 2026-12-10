@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const n = Number(fs.existsSync(process.env.STUB_COUNT) ? fs.readFileSync(process.env.STUB_COUNT, "utf8") : 0);
 fs.writeFileSync(process.env.STUB_COUNT, String(n + 1));
-fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ args: process.argv.slice(2), gh: process.env.GH_TOKEN ?? null, github: process.env.GITHUB_TOKEN ?? null, key: process.env.AGENT_APP_PRIVATE_KEY ?? null, api: process.env.ANTHROPIC_API_KEY ?? null, base: process.env.ANTHROPIC_BASE_URL ?? null, state: process.env.AGENT_STATE }) + "\\n");
+fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ args: process.argv.slice(2), gh: process.env.GH_TOKEN ?? null, github: process.env.GITHUB_TOKEN ?? null, key: process.env.AGENT_APP_PRIVATE_KEY ?? null, api: process.env.ANTHROPIC_API_KEY ?? null, base: process.env.ANTHROPIC_BASE_URL ?? null, aliases: Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("ANTHROPIC_DEFAULT_"))), state: process.env.AGENT_STATE }) + "\\n");
 const step = JSON.parse(process.env.STUB_PLAN)[n] ?? {};
 const state = process.env.AGENT_STATE;
 if (step.outcome) fs.writeFileSync(path.join(state, "outcome.json"), JSON.stringify(step.outcome));
@@ -98,6 +98,20 @@ test("an empty ANTHROPIC_BASE_URL is left out, and a proxy's URL goes through wi
   await proxied.run({ phase: "build", token: "ghs_read", prompt: "build it" });
   const [call] = proxied.calls();
   assert.deepEqual([call.api, call.base], ["sk-litellm-virtual", "https://litellm.example.com"]);
+});
+
+// A proxy routes its own model names, so the caller says what opus, sonnet
+// and haiku mean there. An input left empty mustn't reach Claude Code as a
+// model name.
+test("empty model alias variables are left out, and the proxy's names go through", async () => {
+  const empty = { ANTHROPIC_DEFAULT_OPUS_MODEL: "", ANTHROPIC_DEFAULT_SONNET_MODEL: "", ANTHROPIC_DEFAULT_HAIKU_MODEL: "" };
+  const plain = setup([{ outcome: { status: "ready" } }], {}, empty);
+  await plain.run({ phase: "build", token: "ghs_read", prompt: "build it" });
+  assert.deepEqual(plain.calls()[0].aliases, {});
+
+  const mapped = setup([{ outcome: { status: "ready" } }], {}, { ...empty, ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus", ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku" });
+  await mapped.run({ phase: "build", token: "ghs_read", prompt: "build it" });
+  assert.deepEqual(mapped.calls()[0].aliases, { ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus", ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku" });
 });
 
 test("a resumed session reports its running cost, so each phase gets only its own share", async () => {
