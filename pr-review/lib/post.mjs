@@ -6,13 +6,13 @@
 import { commentableLines } from "./diff.mjs";
 import { buildReview, bodyOnly } from "./review.mjs";
 
-export async function runPost({ gh, number, headSha, since, result, design = null, threads = [], error, diff, maxNits, maxFindings, runUrl, log = console.log }) {
+export async function runPost({ gh, number, headSha, since, result, design = null, threads = [], actions = false, error, diff, maxNits, maxFindings, runUrl, log = console.log }) {
   if (!result) {
     await gh.comment(number, `Couldn't finish the review of \`${headSha.slice(0, 7)}\`: ${error || "the review job failed"}. [The run](${runUrl}) has the details. Add the label again to retry.`);
     return { posted: false };
   }
 
-  const review = buildReview({ result, design, threads, lines: commentableLines(diff), headSha, since, maxNits, maxFindings });
+  const review = buildReview({ result, design, threads, actions, lines: commentableLines(diff), headSha, since, maxNits, maxFindings });
   let separate = review.separate;
   try {
     await gh.createReview(number, { commitId: headSha, body: review.body, comments: review.comments });

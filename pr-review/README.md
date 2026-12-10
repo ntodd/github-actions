@@ -13,6 +13,10 @@ Two Claude runs make it. The **line review** reads the changes for bugs.
 The **design pass** then asks whether the approach fits the codebase, and
 each of its findings gets a thread of its own, labelled "Design".
 
+With a GitHub App set up, each finding also offers actions: fix it, plan
+it, draft it, file it. Pick some, add the `apply-fixes` label, and one
+run carries them out. See [Fixing what it found](#fixing-what-it-found).
+
 ## Use
 
 ```yaml
@@ -101,6 +105,125 @@ change the reviewer: a tag named `main` would win over the branch.
 Each review's body ends with a hidden marker holding the commit it
 reviewed. That's how the next request knows where to start.
 
+## Fixing what it found
+
+A review's findings come with things to do about them:
+
+- **A suggestion.** A line finding whose whole fix is replacing the lines
+  it's on carries a GitHub suggestion block. "Commit suggestion" and "Add
+  suggestion to batch" work on it as they do on anyone's, with no run.
+- **Fix this**, on every other line finding. Claude makes the fix and it's
+  pushed to the pull request's branch.
+- **Plan it**, **Draft it** and **File it**, on design findings. A plan is
+  a reply in the thread. A draft is a pull request into yours. Filing
+  opens an issue and closes the thread.
+
+The suggestion blocks are always there. The rest needs a GitHub App
+(`app-id` and the `APP_PRIVATE_KEY` secret), and the checkboxes only show
+with one.
+
+To ask for an action, either:
+
+- **Tick its box** at the end of the finding. Anyone with write access can
+  tick a box in the bot's comment.
+- **Reply in the thread** starting with `/fix`, `/plan`, `/draft` or
+  `/file`. The rest of the reply is the clarification: `/fix use the
+  existing guard clause`. Any of the four works on any finding, whichever
+  boxes it shows.
+
+Then add the `apply-fixes` label. Nothing happens on a tick or a reply
+alone, so you can pick several and run them together. The run takes the
+label off and works through every open thread of the bot's that has a
+ticked box or an unanswered command:
+
+| | What happens | The thread |
+|---|---|---|
+| **Fix this** | Claude edits a checkout of the head. Every fix in the run goes into one commit, pushed to the branch by the App, so CI runs on it. | Gets the commit and is resolved. |
+| **Plan it** | Claude replies with the steps, the files and the open questions. Nothing is edited. | Stays open. |
+| **Draft it** | Like a fix, onto a new branch, `pr-review/draft-<finding id>`, with a pull request into the pull request's branch for its author to merge or close. | Gets the pull request's link and stays open. |
+| **File it** | Opens an issue from the finding, with a link back. No Claude run. | Gets the issue's link and is resolved. |
+
+A finding Claude couldn't fix gets a reply saying why and stays open. So
+does every fix in a run whose commit couldn't be made. Once a request is
+answered its box is cleared, so asking again means ticking or replying
+again.
+
+### The caller
+
+`on:` stays as it is, since the fix label is a `labeled` event too. The
+job's `if:` has to let it through, and the App goes in:
+
+```yaml
+jobs:
+  review:
+    if: >-
+      contains(fromJSON('["request-review", "apply-fixes"]'), github.event.label.name) &&
+      contains(fromJSON('["ntodd"]'), github.event.sender.login) &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    concurrency:
+      group: pr-review-${{ github.event.pull_request.number }}
+    uses: ntodd/github-actions/.github/workflows/pr-review.yml@main
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      trusted-users: ntodd
+      app-id: ${{ vars.AGENT_APP_ID }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      APP_PRIVATE_KEY: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+```
+
+```sh
+gh label create apply-fixes -R owner/repo --color 1d76db --description "Carry out the actions picked on the review's findings"
+```
+
+The job's permissions don't change. The App needs *Contents* and *Pull
+requests* read and write, and *Issues* read and write for File it. The
+App from [agent-ready](../agent-ready) works as it is.
+
+With `rereview-after-fix: true`, the run asks for a review once its fix
+commit is pushed, by adding the review label as the App. A label the
+workflow's own token adds starts nothing, which is why it's the App's.
+The new run's sender is then the App's bot, so add its login to both
+lists for the review to start:
+
+```yaml
+      contains(fromJSON('["ntodd", "my-app[bot]"]'), github.event.sender.login) &&
+    # ...
+      trusted-users: ntodd, my-app[bot]
+```
+
+A bot in `trusted-users` can ask for a review and nothing more. It can't
+ask for fixes, and nothing it writes is an instruction.
+
+### Who gets to say what
+
+The run reads the threads from GitHub's API when it starts. The event
+that started it only says which pull request.
+
+- **A request counts** when it's from a trusted user: a command reply by
+  its author, a ticked box by the comment's last editor. With
+  `trusted-users` empty, the only trusted user is whoever added the label.
+- **Replies from trusted users** in a thread are instructions for that
+  finding, and only that one.
+- **Everything else is data** to Claude: the finding's own text, other
+  people's replies, and the pull request's code, title and commits.
+
+### What a fix can't do
+
+- **Run anything.** Claude has Read, Grep, Glob, Edit and Write on the
+  checkout: no shell, no web and no GitHub token. It can't run the tests
+  or the formatter. CI on the pushed commit is the check.
+- **Touch `.github/` or agent config** (`CLAUDE.md`, `AGENTS.md`,
+  `REVIEW.md`, `.claude/`, `.mcp.json`), or add a symlink or a submodule.
+  A patch that does is refused whole. No suggestion or Fix this is
+  offered on those files either.
+- **Land on a branch that moved.** The commit's parent is the head the
+  run started on and the push is never forced, so if someone pushed in
+  the meantime GitHub refuses it. The threads say so, and adding the
+  label again fixes it on the new head.
+
 ## Steering the review
 
 Claude gets its instructions in layers, each one optional, later ones
@@ -168,6 +291,9 @@ repo is public if `ntodd/dotfiles` is, and so is its `REVIEW.md`.
 | `max-nits` | `5` | The most nits one review posts. |
 | `max-findings` | `15` | The most findings one review posts, nits included. |
 | `timeout-minutes` | `45` | For the review job. With a design pass to come, the line review gets 60% of it and the design pass what's left. |
+| `fix-label` | `apply-fixes` | The label that asks for the actions picked on the findings. |
+| `rereview-after-fix` | `false` | Asks for a review once a fix commit is pushed, by adding `label` as the App. |
+| `app-id` | | The GitHub App that commits the fixes. With `APP_PRIVATE_KEY`, it turns the fix flow on. |
 | `claude-config` | `ntodd/dotfiles` | The repo with your Claude Code config. Empty uses none. |
 | `claude-config-path` | `claude` | Its directory in that repo. |
 | `claude-config-ref` | `main` | |
@@ -178,6 +304,7 @@ repo is public if `ntodd/dotfiles` is, and so is its `REVIEW.md`.
 | Secret | |
 |---|---|
 | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | Required. |
+| `APP_PRIVATE_KEY` | With `app-id`, for the fix flow. |
 
 ## What it posts
 
@@ -245,8 +372,9 @@ and title, so it's the same however the rest is worded. It's there for
 later tooling to find a finding by, and its format won't change.
 
 Mentions outside code go in backticks, so a review that talks about
-`@spec` pings nobody. Suggestion blocks become plain code blocks, so
-nothing in a review can be committed with one click.
+`@spec` pings nobody. A suggestion block is only ever built from a
+finding's `suggestion` field, for the lines its comment is on. One
+written into a finding's text becomes a plain code block.
 
 ## Jobs
 
@@ -289,6 +417,33 @@ start ─▶ review ─▶ post
   threads. One of those failing is a warning in the log, since the review
   is already up.
 
+A fix run has jobs of its own after `start`:
+
+```
+start ─▶ fix ─▶ apply
+```
+
+- **start** checks the fix label the way it checks the review label,
+  takes it off, and reads every review thread over GraphQL: REST doesn't
+  say which threads are resolved or who last edited a comment. It writes
+  the requests to `requests.json`.
+- **fix** (`fix/`) is the review job with edit tools. It deletes the same
+  agent config, then moves the checkout's `.git` out of Claude's reach.
+  Claude runs once for all the fixes, once for each draft and once for
+  all the plans, under `--permission-mode acceptEdits`, which lets Edit
+  and Write reach the checkout and nothing else on the VM. Each editing
+  run's changes become a patch against the head, and the checkout is put
+  back before the next. The job has the Claude credential and a read-only
+  token Claude never sees. It writes nothing to GitHub. It's skipped when
+  only File it was asked for.
+- **apply** (`apply/`) has the workflow's token and the App's key, and no
+  Claude credential. It applies each patch to a clean checkout of the
+  head, reads what changed from git's index, and refuses the patch if it
+  shouldn't be committed. The commit, the draft branch and its pull
+  request, the issue and the resolved thread are the App's. The replies
+  are `github-actions[bot]`'s, like the findings. It runs even when the
+  fix job failed, so every request gets an answer.
+
 ## Costs
 
 A review boots three runners. On Crew that's VM time and nothing else.
@@ -302,6 +457,10 @@ The cost in the job summary, and the figure `max-budget-usd` stops at, are
 Claude Code's own estimate from the tokens it used at Anthropic's list
 prices. Behind a proxy that isn't what the proxy bills, so set the proxy's
 own limits for that.
+
+A fix run boots three runners too. Each of its Claude runs (the fixes,
+each draft, the plans) stops at `max-budget-usd` and uses `model` and
+`effort`.
 
 ## Limits
 
@@ -319,5 +478,16 @@ own limits for that.
   design pass over the whole pull request at its next review.
 - On a re-review past `design-rereview-lines`, new design threads only go
   on files that changed since the last review.
+- A fix is one Claude could check by reading. It has no shell, so
+  anything that needs the tests run to know it's right is left with a
+  reply saying so.
+- A run's fixes share one commit and one patch. If the patch is refused,
+  or the branch moved, none of them land.
+- Only findings with a thread can be acted on. One in the review's body,
+  off the changed lines or pre-existing, has no box and no thread to
+  reply in.
+- A ticked box is credited to the comment's last editor. If someone
+  untrusted edits the comment after you tick, the tick doesn't count.
+- At most twenty requests a run. Add the label again for the rest.
 - A fork's pull request is never reviewed. Its run gets a read-only token
   and no secrets.

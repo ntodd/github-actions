@@ -12,7 +12,7 @@ import { fill } from "./prompt.mjs";
 
 const PROMPTS = join(dirname(fileURLToPath(import.meta.url)), "..", "prompts");
 
-function git(cwd, args, { allowFail = false } = {}) {
+export function git(cwd, args, { allowFail = false } = {}) {
   const r = spawnSync("git", ["-c", "core.quotePath=false", ...args], { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   if (r.status !== 0) {
     if (allowFail) return null;
@@ -94,7 +94,28 @@ function stat(cwd, from, to) {
   return `${files} file${files === 1 ? "" : "s"}, +${added} -${removed}`;
 }
 
-const DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
+export const DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
+
+// The rules a run works under, after pr-review's own prompt: the review
+// rules for every repository, then this repository's CLAUDE.md and
+// REVIEW.md. Call it while the checkout still has its git data.
+export function rules({ cwd, pr, configDir, configName }) {
+  // Branch tips as they are now, by exact ref, so no tag can stand in for
+  // one: rev-parse would fall back to tags named like the ref.
+  const tip = (branch) => git(cwd, ["show-ref", "--verify", "--hash", `refs/remotes/origin/${branch}`], { allowFail: true })?.trim();
+  // The repository's rules come from its default branch: a pull request's
+  // author picks its base, and could pick a branch with rules of their own.
+  // No default branch to read, no rules.
+  const from = pr.defaultBranch ? tip(pr.defaultBranch) : null;
+  const layers = [];
+  const general = readIf(join(configDir, "REVIEW.md"));
+  if (general) layers.push(`# Review rules for every repository\n\nFrom \`${configName}\`.\n\n${general}`);
+  const claudeMd = from ? atBase(cwd, from, "CLAUDE.md") : "";
+  if (claudeMd) layers.push(`# This repository's CLAUDE.md\n\nFrom \`${pr.defaultBranch}\`. Background on the codebase and how it's built.\n\n${claudeMd}`);
+  const repoRules = from ? atBase(cwd, from, "REVIEW.md") : "";
+  if (repoRules) layers.push(`# This repository's review rules\n\nFrom REVIEW.md on \`${pr.defaultBranch}\`.\n\n${repoRules}`);
+  return layers;
+}
 
 export function prepare({ cwd, context, configDir, configName, outDir, maxNits = 5, designLines = 300 }) {
   const { pr, since, previous, designed = false, designThreads = [] } = context;
@@ -105,10 +126,7 @@ export function prepare({ cwd, context, configDir, configName, outDir, maxNits =
   const tip = (branch) => git(cwd, ["show-ref", "--verify", "--hash", `refs/remotes/origin/${branch}`], { allowFail: true })?.trim();
   const base = tip(pr.baseRef) ?? pr.baseSha;
   const mergeBase = git(cwd, ["merge-base", base, head]).trim();
-  // The repository's rules come from its default branch: a pull request's
-  // author picks its base, and could pick a branch with rules of their own.
-  // No default branch to read, no rules.
-  const rules = pr.defaultBranch ? tip(pr.defaultBranch) : null;
+  const rulesLayers = rules({ cwd, pr, configDir, configName });
 
   const tracked = git(cwd, ["ls-files", "-z"]).split("\0").filter(Boolean);
   const sanitized = sanitize({ cwd });
@@ -136,13 +154,6 @@ export function prepare({ cwd, context, configDir, configName, outDir, maxNits =
   }
   const plan = designPlan({ since, designed, sinceLines, threshold: designLines, threads: designThreads });
 
-  const rulesLayers = [];
-  const general = readIf(join(configDir, "REVIEW.md"));
-  if (general) rulesLayers.push(`# Review rules for every repository\n\nFrom \`${configName}\`.\n\n${general}`);
-  const claudeMd = rules ? atBase(cwd, rules, "CLAUDE.md") : "";
-  if (claudeMd) rulesLayers.push(`# This repository's CLAUDE.md\n\nFrom \`${pr.defaultBranch}\`. Background on the codebase and how it's built.\n\n${claudeMd}`);
-  const repoRules = rules ? atBase(cwd, rules, "REVIEW.md") : "";
-  if (repoRules) rulesLayers.push(`# This repository's review rules\n\nFrom REVIEW.md on \`${pr.defaultBranch}\`.\n\n${repoRules}`);
   const system = (name, vars) => {
     const file = join(outDir, name);
     writeFileSync(file, [fill(readFileSync(join(PROMPTS, name), "utf8"), vars), ...rulesLayers].join("\n\n") + "\n");

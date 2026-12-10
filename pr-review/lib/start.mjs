@@ -2,8 +2,9 @@
 // review needs. The label comes off first, so adding it again is how to
 // ask for another review, and a failed run can't loop.
 
+import { plain } from "./actions.mjs";
 import { designId, designStatus, designedSha } from "./design.mjs";
-import { markedSha, unmarked, COMMENT_MARKER } from "./review.mjs";
+import { markedSha, COMMENT_MARKER } from "./review.mjs";
 
 export const BOT = "github-actions[bot]";
 const MAX_PREVIOUS = 50;
@@ -20,7 +21,7 @@ function previousFindings(comments) {
     path: c.path,
     line: c.line ?? c.original_line,
     outdated: c.line == null,
-    body: c.body.replace(COMMENT_MARKER, "").trim(),
+    body: plain(c.body),
     replies: comments.filter((r) => r.in_reply_to_id === c.id).map((r) => ({ author: r.user?.login ?? "ghost", body: r.body })),
   }));
 }
@@ -49,8 +50,8 @@ async function designThreads(gh, number, comments, log) {
       path: c.path,
       line: onFile ? null : (c.line ?? c.original_line ?? null),
       outdated: !onFile && c.line == null,
-      body: unmarked(c.body),
-      replies: replies.map((r) => ({ author: r.user?.login ?? "ghost", ours: r.user?.login === BOT, body: unmarked(r.body) })),
+      body: plain(c.body),
+      replies: replies.map((r) => ({ author: r.user?.login ?? "ghost", ours: r.user?.login === BOT, body: plain(r.body) })),
     });
   }
   return threads.slice(-MAX_PREVIOUS);

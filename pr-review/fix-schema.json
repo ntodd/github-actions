@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["results"],
+  "properties": {
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "status", "note"],
+        "properties": {
+          "key": { "type": "string" },
+          "status": { "enum": ["done", "failed"] },
+          "note": { "type": "string" }
+        }
+      }
+    }
+  }
+}

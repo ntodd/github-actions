@@ -15,7 +15,7 @@ function jobs(text) {
 
 test("every job that runs node sets it up first, since Crew's image has none", () => {
   const all = jobs(workflow);
-  assert.deepEqual(Object.keys(all), ["start", "review", "post"]);
+  assert.deepEqual(Object.keys(all), ["start", "review", "post", "fix", "apply"]);
   for (const [name, text] of Object.entries(all)) {
     const runs = text.search(/run: node /);
     if (runs < 0) continue;
@@ -70,4 +70,64 @@ test("the design pass has its own model, effort, budget and re-review threshold,
 test("the review job has time for two runs", () => {
   const inputs = workflow.slice(workflow.indexOf("    inputs:\n"), workflow.indexOf("    secrets:\n"));
   assert.match(inputs, /\n {6}timeout-minutes:\n {8}description: .*\n {8}type: number\n {8}default: 45\n/);
+});
+
+// The fix flow.
+
+const permissions = (text) => /^ {4}permissions:\n((?: {6}.*\n)+)/m.exec(text)[1].trim().split(/\n\s*/);
+
+test("no job asks for more than the callers already grant", () => {
+  const all = jobs(workflow);
+  for (const [name, text] of Object.entries(all)) {
+    for (const p of permissions(text)) assert.ok(["contents: read", "pull-requests: write"].includes(p), `${name} asks for ${p}`);
+  }
+  assert.deepEqual(permissions(all.fix), ["contents: read"]);
+  assert.deepEqual(permissions(all.apply), ["contents: read", "pull-requests: write"]);
+});
+
+test("the job where Claude edits has the Claude credential, in one step, and no token that can write", () => {
+  const all = jobs(workflow);
+  assert.ok(!/github\.token|APP_PRIVATE_KEY/.test(all.fix));
+  const steps = all.fix.split(/\n {6}- /);
+  const withCredential = steps.filter((s) => /secrets\.(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)/.test(s));
+  assert.equal(withCredential.length, 1);
+  assert.match(withCredential[0], /^name: Fix\n/);
+  assert.match(withCredential[0], /fix\/index\.mjs/);
+  // The proxy and the model names, like the review.
+  assert.match(withCredential[0], /ANTHROPIC_BASE_URL: \$\{\{ inputs\.anthropic-base-url \}\}\n/);
+  assert.match(withCredential[0], /ANTHROPIC_DEFAULT_HAIKU_MODEL: \$\{\{ inputs\.anthropic-haiku-model \}\}\n/);
+});
+
+test("the job that writes has the App's key, in one step, and never the Claude credential", () => {
+  const all = jobs(workflow);
+  assert.ok(!/CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_/.test(all.apply));
+  for (const name of ["start", "review", "post", "fix"]) assert.ok(!/secrets\.APP_PRIVATE_KEY \}\}\n/.test(all[name]), name);
+  const withKey = all.apply.split(/\n {6}- /).filter((s) => /secrets\.APP_PRIVATE_KEY/.test(s));
+  assert.equal(withKey.length, 1);
+  assert.match(withKey[0], /apply\/index\.mjs/);
+  assert.match(withKey[0], /PR_REVIEW_APP_ID: \$\{\{ inputs\.app-id \}\}\n/);
+  assert.match(withKey[0], /PR_REVIEW_REREVIEW: \$\{\{ inputs\.rereview-after-fix \}\}\n/);
+  // It runs whatever became of the fix job, so every request gets its answer.
+  assert.match(all.apply, /needs: \[start, fix\]\n {4}if: \$\{\{ always\(\) && github\.run_attempt == '1' && needs\.start\.result == 'success' && needs\.start\.outputs\.fix == 'true' \}\}/);
+});
+
+test("the fix flow's inputs reach the start job, and the review only offers actions with an App to carry them out", () => {
+  const all = jobs(workflow);
+  const inputs = workflow.slice(workflow.indexOf("    inputs:\n"), workflow.indexOf("    secrets:\n"));
+  assert.match(inputs, /\n {6}fix-label:\n {8}description: .*\n {8}type: string\n {8}default: apply-fixes\n/);
+  assert.match(inputs, /\n {6}rereview-after-fix:\n {8}description: .*\n {8}type: boolean\n {8}default: false\n/);
+  assert.match(inputs, /\n {6}app-id:\n {8}description: .*\n {8}type: string\n {8}default: ""\n/);
+  assert.match(workflow, /\n {6}APP_PRIVATE_KEY:\n {8}description: .*\n {8}required: false\n/);
+  assert.match(all.start, /PR_REVIEW_FIX_LABEL: \$\{\{ inputs\.fix-label \}\}\n/);
+  assert.match(all.start, /PR_REVIEW_HAS_APP: \$\{\{ inputs\.app-id != '' && secrets\.APP_PRIVATE_KEY != '' \}\}\n/);
+  assert.match(all.post, /PR_REVIEW_ACTIONS: \$\{\{ inputs\.app-id != '' \}\}\n/);
+  // A fix run is not a review: the review and post jobs wait on the review label's output alone.
+  assert.match(all.review, /needs\.start\.outputs\.run == 'true'\n/);
+  assert.match(all.fix, /needs\.start\.outputs\.fix == 'true' && needs\.start\.outputs\.claude == 'true'\n/);
+});
+
+test("no checkout keeps its credentials", () => {
+  const checkouts = workflow.split(/\n\s+- (?:if: .*\n\s+)?uses: actions\/checkout@/).slice(1);
+  assert.equal(checkouts.length, 10);
+  for (const c of checkouts) assert.match(c.split(/\n\s+- /)[0], /persist-credentials: false/);
 });
