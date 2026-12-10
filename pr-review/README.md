@@ -58,6 +58,13 @@ set `anthropic-base-url` to the proxy's URL and pass the proxy's virtual
 key as the `ANTHROPIC_API_KEY` secret. Only the step that runs Claude gets
 the URL.
 
+Claude Code turns `opus`, `sonnet` and `haiku` into Anthropic's model ids,
+and a proxy that routes only its own names rejects those. Set
+`anthropic-opus-model`, `anthropic-sonnet-model` and
+`anthropic-haiku-model` to the proxy's names. Set all three, because
+subagents ask for a model of their own (Explore asks for haiku). Only the
+aliases are mapped: a full model id in `model` is sent as it is.
+
 The caller uses pr-review's `main`, so changes here apply everywhere
 without a repin. Pin a commit SHA instead to hold a repo back. Pin one
 too in a repo where someone who can push tags shouldn't be able to
@@ -131,6 +138,7 @@ repo is public if `ntodd/dotfiles` is, and so is its `REVIEW.md`.
 | `claude-version` | `stable` | The Claude Code version to install, 2.1.257 or newer. |
 | `max-changed-lines` | `2000` | Bigger pull requests get a note instead of a review. `0` turns it off. |
 | `anthropic-base-url` | | An Anthropic-compatible proxy for Claude Code to call, with the proxy's key as `ANTHROPIC_API_KEY`. Empty calls Anthropic. |
+| `anthropic-opus-model`, `anthropic-sonnet-model`, `anthropic-haiku-model` | | What the proxy calls each model, like `claude-opus`. Claude Code sends that name where it would send Anthropic's model id. |
 | `max-budget-usd` | `10` | Claude Code stops a review that would spend more, by its own estimate. |
 | `max-turns` | `80` | |
 | `max-nits` | `5` | The most nits one review posts. |
