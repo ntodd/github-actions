@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const n = Number(fs.existsSync(process.env.STUB_COUNT) ? fs.readFileSync(process.env.STUB_COUNT, "utf8") : 0);
 fs.writeFileSync(process.env.STUB_COUNT, String(n + 1));
-fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ args: process.argv.slice(2), gh: process.env.GH_TOKEN ?? null, github: process.env.GITHUB_TOKEN ?? null, key: process.env.AGENT_APP_PRIVATE_KEY ?? null, state: process.env.AGENT_STATE }) + "\\n");
+fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ args: process.argv.slice(2), gh: process.env.GH_TOKEN ?? null, github: process.env.GITHUB_TOKEN ?? null, key: process.env.AGENT_APP_PRIVATE_KEY ?? null, api: process.env.ANTHROPIC_API_KEY ?? null, base: process.env.ANTHROPIC_BASE_URL ?? null, state: process.env.AGENT_STATE }) + "\\n");
 const step = JSON.parse(process.env.STUB_PLAN)[n] ?? {};
 const state = process.env.AGENT_STATE;
 if (step.outcome) fs.writeFileSync(path.join(state, "outcome.json"), JSON.stringify(step.outcome));
@@ -27,14 +27,14 @@ const finish = () => {
 step.sleep ? setTimeout(finish, step.sleep) : finish();
 `;
 
-function setup(plan, extra = {}) {
+function setup(plan, extra = {}, vars = {}) {
   const dir = mkdtempSync(join(tmpdir(), "agent-claude-"));
   const bin = join(dir, "claude");
   writeFileSync(bin, STUB);
   chmodSync(bin, 0o755);
   const state = join(dir, "state");
   const log = join(dir, "log.jsonl");
-  const env = { ...process.env, STUB_LOG: log, STUB_COUNT: join(dir, "count"), STUB_PLAN: JSON.stringify(plan), GITHUB_TOKEN: "ghs_job", AGENT_APP_PRIVATE_KEY: "pem" };
+  const env = { ...process.env, STUB_LOG: log, STUB_COUNT: join(dir, "count"), STUB_PLAN: JSON.stringify(plan), GITHUB_TOKEN: "ghs_job", AGENT_APP_PRIVATE_KEY: "pem", ...vars };
   const lines = [];
   const run = claudeRunner({
     bin,
@@ -85,6 +85,19 @@ test("the first phase starts the session and later ones resume it, each with tha
   assert.equal(first.github, null, "the job's GITHUB_TOKEN isn't passed on");
   assert.equal(first.key, null, "nor the App key");
   assert.equal(first.state, s.state);
+});
+
+// The workflow sets ANTHROPIC_BASE_URL from an input that defaults to
+// empty, and an empty one mustn't reach Claude Code as a base URL.
+test("an empty ANTHROPIC_BASE_URL is left out, and a proxy's URL goes through with its key", async () => {
+  const plain = setup([{ outcome: { status: "ready" } }], {}, { ANTHROPIC_BASE_URL: "" });
+  await plain.run({ phase: "build", token: "ghs_read", prompt: "build it" });
+  assert.equal(plain.calls()[0].base, null);
+
+  const proxied = setup([{ outcome: { status: "ready" } }], {}, { ANTHROPIC_API_KEY: "sk-litellm-virtual", ANTHROPIC_BASE_URL: "https://litellm.example.com" });
+  await proxied.run({ phase: "build", token: "ghs_read", prompt: "build it" });
+  const [call] = proxied.calls();
+  assert.deepEqual([call.api, call.base], ["sk-litellm-virtual", "https://litellm.example.com"]);
 });
 
 test("a resumed session reports its running cost, so each phase gets only its own share", async () => {
