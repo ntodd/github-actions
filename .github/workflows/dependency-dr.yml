@@ -91,6 +91,10 @@ on:
         description: The Claude Code version to install (stable, latest or a version).
         type: string
         default: stable
+      anthropic-base-url:
+        description: The URL of an Anthropic-compatible proxy (LiteLLM, say) for Claude Code to call instead of Anthropic's API. Pass the proxy's key as the ANTHROPIC_API_KEY secret. Empty calls Anthropic.
+        type: string
+        default: ""
       max-budget-usd:
         description: Claude Code stops the vetting of one update that would spend more.
         type: number
@@ -360,6 +364,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_BASE_URL: ${{ inputs.anthropic-base-url }}
           DEPENDENCY_DR_PLAN: ${{ runner.temp }}/dependency-dr/plan
           DEPENDENCY_DR_ID: ${{ matrix.id }}
           DEPENDENCY_DR_WORK: ${{ runner.temp }}/dependency-dr/work

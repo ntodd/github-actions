@@ -7,6 +7,7 @@
 #   diagnose.sh <prompts dir> <out dir>
 #
 #   CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY   the credentials
+#   ANTHROPIC_BASE_URL     optional, an Anthropic-compatible proxy to call
 #   FLAKE_HUNT_MODEL       optional --model
 #   FLAKE_HUNT_MAX_TURNS   default 60
 #   FLAKE_HUNT_TIMEOUT     per prompt, default 20m
@@ -16,8 +17,9 @@ prompts=${1:?prompts dir}
 out=${2:?out dir}
 mkdir -p "$out"
 
-# An unset secret arrives as an empty variable. Don't hand Claude an empty key.
-for var in ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN; do
+# An unset secret or input arrives as an empty variable. Don't hand Claude
+# an empty key, or an empty URL to call.
+for var in ANTHROPIC_API_KEY ANTHROPIC_BASE_URL CLAUDE_CODE_OAUTH_TOKEN; do
   if [ -z "${!var:-}" ]; then unset "$var"; fi
 done
 

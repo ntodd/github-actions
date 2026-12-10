@@ -71,6 +71,11 @@ hold a repo back.
 `ANTHROPIC_API_KEY` secret works instead. Without either, a run with
 updates to vet fails.
 
+To send Claude Code through an Anthropic-compatible proxy such as LiteLLM,
+set `anthropic-base-url` to the proxy's URL and pass the proxy's virtual
+key as the `ANTHROPIC_API_KEY` secret. Only the step that runs Claude gets
+the URL.
+
 **Who opens the pull requests.** With `app-id` and `APP_PRIVATE_KEY`, a
 GitHub App does, and its pull requests start CI like anyone's. The App
 from [agent-ready](../agent-ready) works as it is: it can write contents,
@@ -207,7 +212,8 @@ it has already looked at.
 | `model` | `opus` | Empty uses Claude Code's default. |
 | `effort` | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. |
 | `claude-version` | `stable` | The Claude Code version to install, 2.1.257 or newer. |
-| `max-budget-usd` | `10` | For the vetting of one update. |
+| `anthropic-base-url` | | An Anthropic-compatible proxy for Claude Code to call, with the proxy's key as `ANTHROPIC_API_KEY`. Empty calls Anthropic. |
+| `max-budget-usd` | `10` | For the vetting of one update, by Claude Code's own estimate. |
 | `max-turns` | `150` | |
 | `timeout-minutes` | `30` | For each review job. |
 | `elixir-version`, `otp-version` | from `mise.toml` or `.tool-versions` | For `mix`. Looked for in the project's directory, then the repo root. |
@@ -323,6 +329,11 @@ On Crew that's VM time and nothing else. Claude runs only for updates
 that have no pull request or issue yet, at most `max-open-prs` a run, and
 stops at `max-budget-usd` each. With an OAuth token the spend counts
 against the subscription's limits instead of a bill.
+
+The cost on each pull request, and the figure `max-budget-usd` stops at,
+are Claude Code's own estimate from the tokens it used at Anthropic's
+list prices. Behind a proxy that isn't what the proxy bills, so set the
+proxy's own limits for that.
 
 ## Limits
 

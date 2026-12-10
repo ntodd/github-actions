@@ -460,6 +460,9 @@ Crew. Secrets remain repository secrets, explicitly passed to the jobs
 that need them. The caller can follow the shared workflow's `main`, as
 today, but in-flight operations retain their recorded tooling version.
 
+`worker.anthropic-base-url` points the worker's Claude Code at an
+Anthropic-compatible proxy, with the proxy's key as `ANTHROPIC_API_KEY`.
+
 `environment.values` supplies literal strings to project setup and the
 Claude/test process. Declare secret names separately:
 

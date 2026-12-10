@@ -27,6 +27,18 @@ test("YAML ambiguity, aliases, tags and unsupported fields fail closed", () => {
   ]) assert.throws(() => parseConfig(text), ConfigError, text);
 });
 
+test("the worker's Anthropic base URL is optional and has to be a plain http(s) URL", () => {
+  assert.equal(parseConfig("trusted-users: [ntodd]").worker.anthropicBaseUrl, "");
+  for (const url of ["https://litellm.example.com", "http://litellm.internal:4000", "https://proxy.example.com/anthropic"]) {
+    assert.equal(parseConfig(`trusted-users: [ntodd]\nworker: {anthropic-base-url: '${url}'}`).worker.anthropicBaseUrl, url);
+  }
+  for (const url of ["", "litellm.example.com", "ftp://litellm.example.com", "https://user:key@litellm.example.com", "https://litellm.example.com/?key=1",
+    "https://litellm.example.com/${{ secrets.KEY }}", "https://litellm.example.com a", "https://litellm.example.com\\nX"]) {
+    assert.throws(() => parseConfig(`trusted-users: [ntodd]\nworker: {anthropic-base-url: "${url}"}`), ConfigError, url);
+  }
+  assert.throws(() => parseConfig("trusted-users: [ntodd]\nworker: {anthropic-base-url: 4000}"), ConfigError);
+});
+
 test("config loading pins content to the default branch commit rather than event or PR refs", async () => {
   const calls = [];
   const sha = "a".repeat(40);

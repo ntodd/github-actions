@@ -53,6 +53,11 @@ gh secret set CLAUDE_CODE_OAUTH_TOKEN -R owner/repo   # from `claude setup-token
 An `ANTHROPIC_API_KEY` secret works instead of the OAuth token. Without
 either, a request gets a comment saying so and the run fails.
 
+To send Claude Code through an Anthropic-compatible proxy such as LiteLLM,
+set `anthropic-base-url` to the proxy's URL and pass the proxy's virtual
+key as the `ANTHROPIC_API_KEY` secret. Only the step that runs Claude gets
+the URL.
+
 The caller uses pr-review's `main`, so changes here apply everywhere
 without a repin. Pin a commit SHA instead to hold a repo back. Pin one
 too in a repo where someone who can push tags shouldn't be able to
@@ -125,7 +130,8 @@ repo is public if `ntodd/dotfiles` is, and so is its `REVIEW.md`.
 | `effort` | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. |
 | `claude-version` | `stable` | The Claude Code version to install, 2.1.257 or newer. |
 | `max-changed-lines` | `2000` | Bigger pull requests get a note instead of a review. `0` turns it off. |
-| `max-budget-usd` | `10` | Claude Code stops a review that would spend more. |
+| `anthropic-base-url` | | An Anthropic-compatible proxy for Claude Code to call, with the proxy's key as `ANTHROPIC_API_KEY`. Empty calls Anthropic. |
+| `max-budget-usd` | `10` | Claude Code stops a review that would spend more, by its own estimate. |
 | `max-turns` | `80` | |
 | `max-nits` | `5` | The most nits one review posts. |
 | `max-findings` | `15` | The most findings one review posts, nits included. |
@@ -196,6 +202,11 @@ A review boots three runners. On Crew that's VM time and nothing else.
 Claude runs only in the review job, only when the label was added, and
 stops at `max-budget-usd`. With an OAuth token the spend counts against
 the subscription's limits instead of a bill.
+
+The cost in the job summary, and the figure `max-budget-usd` stops at, are
+Claude Code's own estimate from the tokens it used at Anthropic's list
+prices. Behind a proxy that isn't what the proxy bills, so set the proxy's
+own limits for that.
 
 ## Limits
 

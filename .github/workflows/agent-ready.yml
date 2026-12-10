@@ -104,6 +104,10 @@ on:
       claude-config-ref:
         type: string
         default: main
+      anthropic-base-url:
+        description: The URL of an Anthropic-compatible proxy (LiteLLM, say) for Claude Code to call instead of Anthropic's API. Pass the proxy's key as the ANTHROPIC_API_KEY secret. Empty calls Anthropic.
+        type: string
+        default: ""
       transcripts:
         description: Upload Claude's session transcripts as an artifact. auto does it for private repos only.
         type: string
@@ -310,6 +314,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_BASE_URL: ${{ inputs.anthropic-base-url }}
           AGENT_APP_ID: ${{ inputs.app-id }}
           AGENT_ISSUE: ${{ steps.gate.outputs.issue }}
           AGENT_LABEL: ${{ inputs.label }}
@@ -325,6 +330,7 @@ jobs:
           AGENT_REVIEWERS: ${{ inputs.reviewers }}
         run: |
           [ -n "$ANTHROPIC_API_KEY" ] || unset ANTHROPIC_API_KEY
+          [ -n "$ANTHROPIC_BASE_URL" ] || unset ANTHROPIC_BASE_URL
           [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || unset CLAUDE_CODE_OAUTH_TOKEN
           node "$AGENT_TOOLS/agent-ready/run/index.mjs"
 

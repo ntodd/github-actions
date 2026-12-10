@@ -81,3 +81,14 @@ test("an auto-merge that isn't a merge method stops the run before anything is r
   assert.match(check, /case "\$AUTO_MERGE" in "" \| merge \| squash \| rebase\) ;; \*\) echo "::error::auto-merge must be merge, squash or rebase, or empty"; exit 1 ;; esac/);
   assert.ok(check.indexOf("AUTO_MERGE\" in") < check.indexOf("GITHUB_OUTPUT"));
 });
+
+test("anthropic-base-url is an input that reaches the step that runs Claude and nothing else", () => {
+  const inputs = workflow.slice(workflow.indexOf("    inputs:\n"), workflow.indexOf("    secrets:\n"));
+  assert.match(inputs, /\n {6}anthropic-base-url:\n {8}description: .*\n {8}type: string\n {8}default: ""\n/);
+  for (const name of ["resolve", "triage", "publish"]) assert.ok(!/ANTHROPIC_BASE_URL|inputs\.anthropic-base-url/.test(all[name]), name);
+  const steps = all.review.split(/\n {6}- /);
+  const withUrl = steps.filter((s) => /ANTHROPIC_BASE_URL|inputs\.anthropic-base-url/.test(s));
+  assert.equal(withUrl.length, 1);
+  assert.match(withUrl[0], /^name: Review\n/);
+  assert.match(withUrl[0], /\n {10}ANTHROPIC_BASE_URL: \$\{\{ inputs\.anthropic-base-url \}\}\n/);
+});

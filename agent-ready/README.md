@@ -254,8 +254,15 @@ and **Decisions**.
 | `ruby-version` | | Installs Ruby, with `bundle install` when there's a `Gemfile.lock`. |
 | `git-user-name`, `git-user-email` | the App's bot | The commit author. |
 | `claude-config`, `claude-config-path`, `claude-config-ref` | `ntodd/dotfiles`, `claude`, `main` | Where your Claude Code config lives. |
+| `anthropic-base-url` | | An Anthropic-compatible proxy for Claude Code to call, with the proxy's key as `ANTHROPIC_API_KEY`. Empty calls Anthropic. |
 | `transcripts` | `auto` | Uploads Claude's session transcripts; `auto` does it for private repos only. |
 
 Secrets: `AGENT_APP_PRIVATE_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` or
 `ANTHROPIC_API_KEY`, and optionally `AGENT_ATTACH_TOKEN`, `OPENAI_API_KEY`
 (or `CODEX_AUTH_JSON`) and `SETUP_SECRETS`.
+
+To send Claude Code through an Anthropic-compatible proxy such as LiteLLM,
+set `anthropic-base-url` to the proxy's URL and pass the proxy's virtual
+key as the `ANTHROPIC_API_KEY` secret. The cost in the run's summary is
+Claude Code's own estimate at Anthropic's list prices, which isn't what
+the proxy bills. Codex's review doesn't go through the proxy.
