@@ -8,6 +8,8 @@
 #
 #   CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY   the credentials
 #   ANTHROPIC_BASE_URL     optional, an Anthropic-compatible proxy to call
+#   ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL,
+#   ANTHROPIC_DEFAULT_HAIKU_MODEL   optional, the proxy's names for them
 #   FLAKE_HUNT_MODEL       optional --model
 #   FLAKE_HUNT_MAX_TURNS   default 60
 #   FLAKE_HUNT_TIMEOUT     per prompt, default 20m
@@ -18,8 +20,8 @@ out=${2:?out dir}
 mkdir -p "$out"
 
 # An unset secret or input arrives as an empty variable. Don't hand Claude
-# an empty key, or an empty URL to call.
-for var in ANTHROPIC_API_KEY ANTHROPIC_BASE_URL CLAUDE_CODE_OAUTH_TOKEN; do
+# an empty key, an empty URL to call or an empty model name.
+for var in ANTHROPIC_API_KEY ANTHROPIC_BASE_URL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL CLAUDE_CODE_OAUTH_TOKEN; do
   if [ -z "${!var:-}" ]; then unset "$var"; fi
 done
 

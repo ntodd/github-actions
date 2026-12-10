@@ -61,6 +61,13 @@ set `anthropic-base-url` to the proxy's URL and pass the proxy's virtual
 key as the `ANTHROPIC_API_KEY` secret. Only the step that runs Claude gets
 the URL.
 
+Claude Code turns `opus`, `sonnet` and `haiku` into Anthropic's model ids,
+and a proxy that routes only its own names rejects those. Set
+`anthropic-opus-model`, `anthropic-sonnet-model` and
+`anthropic-haiku-model` to the proxy's names. Set all three, because
+subagents ask for a model of their own (Explore asks for haiku). Only the
+aliases are mapped: a full model id in `claude-model` is sent as it is.
+
 ## Inputs
 
 | Input | Default | |
@@ -78,6 +85,7 @@ the URL.
 | `claude-model` | Claude Code's default | |
 | `claude-version` | `stable` | The Claude Code version to install. |
 | `anthropic-base-url` | | An Anthropic-compatible proxy for Claude Code to call, with the proxy's key as `ANTHROPIC_API_KEY`. Empty calls Anthropic. |
+| `anthropic-opus-model`, `anthropic-sonnet-model`, `anthropic-haiku-model` | | What the proxy calls each model, like `claude-opus`. Claude Code sends that name where it would send Anthropic's model id. |
 | `agent-workflow` | | The repo's [agent-ready](../agent-ready) caller, like `agent-ready.yml`. The new and reopened issues are grouped by likely cause, and each group's first issue gets `agent-label` and a run of it. |
 | `agent-label` | `agent-ready` | |
 | `dry-run` | `auto` | `auto` files issues only on the default branch, and anywhere else writes them to the job summary. Also `always` or `never`. |
