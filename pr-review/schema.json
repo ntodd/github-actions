@@ -16,7 +16,8 @@
           "line": { "type": "integer", "minimum": 1 },
           "start_line": { "type": "integer", "minimum": 1 },
           "title": { "type": "string" },
-          "body": { "type": "string" }
+          "body": { "type": "string" },
+          "suggestion": { "type": "string" }
         }
       }
     }

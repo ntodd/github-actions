@@ -103,6 +103,89 @@ export function client({ token, repo, apiUrl = "https://api.github.com", graphql
       return request("POST", `/repos/${repo}/pulls/${number}/comments/${commentId}/replies`, { body });
     },
 
+    // Every review thread with its comments. GraphQL, because only it has
+    // a thread's id and whether it's resolved, and who last edited a
+    // comment, which is who ticked its checkbox (a person: a bot's edit
+    // gives no editor). A bot's login comes without the "[bot]" REST adds.
+    async reviewThreads(number) {
+      const [owner, name] = repo.split("/");
+      const query = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    reviewThreads(first: 50, after: $after) { pageInfo { hasNextPage endCursor } nodes {
+      id isResolved path line
+      comments(first: 100) { nodes { databaseId url body author { __typename login } editor { __typename login } } }
+    } }
+  } }
+}`;
+      const out = [];
+      for (let after = null; ; ) {
+        const threads = (await graphql(query, { owner, name, number, after })).repository.pullRequest.reviewThreads;
+        for (const t of threads.nodes) {
+          out.push({
+            id: t.id,
+            resolved: t.isResolved,
+            path: t.path,
+            line: t.line ?? null,
+            comments: t.comments.nodes.map((c) => ({ id: c.databaseId, url: c.url, author: c.author?.login ?? "ghost", bot: c.author?.__typename === "Bot", body: c.body, editor: c.editor && c.editor.__typename !== "Bot" ? c.editor.login : null })),
+          });
+        }
+        if (!threads.pageInfo.hasNextPage) return out;
+        after = threads.pageInfo.endCursor;
+      }
+    },
+
+    resolveThread(id) {
+      return graphql("mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }", { id });
+    },
+
+    getComment(id) {
+      return request("GET", `/repos/${repo}/pulls/comments/${id}`);
+    },
+
+    updateComment(id, body) {
+      return request("PATCH", `/repos/${repo}/pulls/comments/${id}`, { body });
+    },
+
+    createIssue({ title, body }) {
+      return request("POST", `/repos/${repo}/issues`, { title, body });
+    },
+
+    addLabels(number, labels) {
+      return request("POST", `/repos/${repo}/issues/${number}/labels`, { labels });
+    },
+
+    createPull({ title, head, base, body }) {
+      return request("POST", `/repos/${repo}/pulls`, { title, head, base, body });
+    },
+
+    // One commit on top of `parent` with the given changes, made through
+    // the API so it's the token's own and GitHub signs it. Each change is
+    // { path, status: "A" | "M" | "D", mode, content: Buffer }.
+    async commit({ parent, message, changes }) {
+      const base = await request("GET", `/repos/${repo}/git/commits/${parent}`);
+      const tree = [];
+      for (const c of changes) {
+        if (c.status === "D") {
+          tree.push({ path: c.path, mode: "100644", type: "blob", sha: null });
+          continue;
+        }
+        const blob = await request("POST", `/repos/${repo}/git/blobs`, { content: c.content.toString("base64"), encoding: "base64" });
+        tree.push({ path: c.path, mode: c.mode, type: "blob", sha: blob.sha });
+      }
+      const made = await request("POST", `/repos/${repo}/git/trees`, { base_tree: base.tree.sha, tree });
+      return (await request("POST", `/repos/${repo}/git/commits`, { message, tree: made.sha, parents: [parent] })).sha;
+    },
+
+    // Never forced: GitHub refuses when the branch isn't where the
+    // commit's parent says it is.
+    updateRef(branch, sha) {
+      return request("PATCH", `/repos/${repo}/git/refs/heads/${branch}`, { sha, force: false });
+    },
+
+    createRef(branch, sha) {
+      return request("POST", `/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha });
+    },
+
     // The first comment's id of every resolved thread. REST doesn't say
     // which threads are resolved.
     async resolvedThreads(number) {

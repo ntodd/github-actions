@@ -109,3 +109,93 @@ test("a GraphQL answer with errors throws", async () => {
   const { gh } = make([{ method: "POST", match: /graphql/, reply: { body: { errors: [{ message: "Resource not accessible" }] } } }]);
   await assert.rejects(gh.resolvedThreads(7), /Resource not accessible/);
 });
+
+// The fix flow.
+
+test("reviewThreads gives each thread with its comments, who wrote them and who last edited them", async () => {
+  const comment = (over) => ({ databaseId: 1, url: "https://github.com/o/r/pull/7#discussion_r1", body: "b", author: { __typename: "Bot", login: "github-actions" }, editor: null, ...over });
+  const page = (nodes, next) => ({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: Boolean(next), endCursor: next ?? null }, nodes } } } } });
+  let n = 0;
+  const { gh, calls } = make([
+    {
+      method: "POST",
+      match: /^https:\/\/graphql\.test$/,
+      reply: () => ({
+        body: n++
+          ? page([{ id: "T_2", isResolved: true, path: "b.ex", line: null, comments: { nodes: [comment({ databaseId: 3, author: null })] } }])
+          : page([{ id: "T_1", isResolved: false, path: "a.ex", line: 4, comments: { nodes: [comment({ editor: { login: "ntodd" } }), comment({ databaseId: 2, author: { __typename: "User", login: "ntodd" }, body: "/fix" })] } }], "c1"),
+      }),
+    },
+  ]);
+  assert.deepEqual(await gh.reviewThreads(7), [
+    {
+      id: "T_1",
+      resolved: false,
+      path: "a.ex",
+      line: 4,
+      comments: [
+        { id: 1, url: "https://github.com/o/r/pull/7#discussion_r1", author: "github-actions", bot: true, body: "b", editor: "ntodd" },
+        { id: 2, url: "https://github.com/o/r/pull/7#discussion_r1", author: "ntodd", bot: false, body: "/fix", editor: null },
+      ],
+    },
+    { id: "T_2", resolved: true, path: "b.ex", line: null, comments: [{ id: 3, url: "https://github.com/o/r/pull/7#discussion_r1", author: "ghost", bot: false, body: "b", editor: null }] },
+  ]);
+  assert.deepEqual(calls.map((c) => c.body.variables.after), [null, "c1"]);
+});
+
+test("resolveThread resolves by the thread's node id", async () => {
+  const { gh, calls } = make([{ method: "POST", match: /graphql/, reply: { body: { data: { resolveReviewThread: { thread: { isResolved: true } } } } } }]);
+  await gh.resolveThread("T_1");
+  assert.deepEqual(calls[0].body.variables, { id: "T_1" });
+  assert.match(calls[0].body.query, /resolveReviewThread\(input: \{ threadId: \$id \}\)/);
+});
+
+test("commit writes blobs for what changed, deletes what's gone, and builds on the parent's tree", async () => {
+  const { gh, calls } = make([
+    { method: "GET", match: /\/git\/commits\/p1$/, reply: { body: { tree: { sha: "t0" } } } },
+    { method: "POST", match: /\/git\/blobs$/, reply: { status: 201, body: { sha: "b1" } } },
+    { method: "POST", match: /\/git\/trees$/, reply: { status: 201, body: { sha: "t1" } } },
+    { method: "POST", match: /\/git\/commits$/, reply: { status: 201, body: { sha: "c1" } } },
+  ]);
+  const sha = await gh.commit({
+    parent: "p1",
+    message: "Apply fixes",
+    changes: [
+      { path: "lib/a.ex", status: "M", mode: "100755", content: Buffer.from("new\n") },
+      { path: "lib/old.ex", status: "D", mode: null, content: null },
+    ],
+  });
+  assert.equal(sha, "c1");
+  const posts = calls.filter((c) => c.method === "POST").map((c) => c.body);
+  assert.deepEqual(posts, [
+    { content: Buffer.from("new\n").toString("base64"), encoding: "base64" },
+    { base_tree: "t0", tree: [{ path: "lib/a.ex", mode: "100755", type: "blob", sha: "b1" }, { path: "lib/old.ex", mode: "100644", type: "blob", sha: null }] },
+    { message: "Apply fixes", tree: "t1", parents: ["p1"] },
+  ]);
+});
+
+test("a branch moves only forward, and a new one is created", async () => {
+  const { gh, calls } = make([
+    { method: "PATCH", match: /\/git\/refs\/heads\/feature\/x$/, reply: { body: {} } },
+    { method: "POST", match: /\/git\/refs$/, reply: { status: 201, body: {} } },
+  ]);
+  await gh.updateRef("feature/x", "c1");
+  await gh.createRef("pr-review/draft-d-1", "c2");
+  assert.deepEqual(calls.map((c) => c.body), [{ sha: "c1", force: false }, { ref: "refs/heads/pr-review/draft-d-1", sha: "c2" }]);
+});
+
+test("the fix flow's other calls hit the right endpoints", async () => {
+  const { gh, calls } = make([
+    { method: "GET", match: /\/pulls\/comments\/11$/, reply: { body: { id: 11, body: "b" } } },
+    { method: "PATCH", match: /\/pulls\/comments\/11$/, reply: { body: {} } },
+    { method: "POST", match: /\/issues$/, reply: { status: 201, body: { number: 9 } } },
+    { method: "POST", match: /\/issues\/7\/labels$/, reply: { body: [] } },
+    { method: "POST", match: /\/pulls$/, reply: { status: 201, body: { number: 10 } } },
+  ]);
+  assert.equal((await gh.getComment(11)).body, "b");
+  await gh.updateComment(11, "new");
+  await gh.createIssue({ title: "t", body: "b" });
+  await gh.addLabels(7, ["request-review"]);
+  await gh.createPull({ title: "t", head: "pr-review/draft-d-1", base: "feature/x", body: "b" });
+  assert.deepEqual(calls.slice(1).map((c) => c.body), [{ body: "new" }, { title: "t", body: "b" }, { labels: ["request-review"] }, { title: "t", head: "pr-review/draft-d-1", base: "feature/x", body: "b" }]);
+});

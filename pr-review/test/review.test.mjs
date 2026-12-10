@@ -297,3 +297,60 @@ test("a design finding's text can't carry a marker, a mention or a suggestion", 
   assert.match(body, /\*\*Instead:\*\*\n\n```\nx\n```/);
   assert.match(body, /\*\*Precedent:\*\* `lib\/x\.ex`\n/);
 });
+
+// Actions on findings.
+
+test("with the fix flow on, a line finding ends with Fix this and a design finding with Plan it, Draft it and File it", () => {
+  const review = build([finding()], { actions: true, design: designed([dfinding()]) });
+  const [line, design] = review.comments;
+  assert.ok(line.body.endsWith(`It.\n\n- [ ] Fix this\n\n${COMMENT_MARKER}`.replace("It.", "so nil raises.")));
+  assert.ok(design.body.endsWith(`**Size of the change:** small.\n\n- [ ] Plan it\n- [ ] Draft it\n- [ ] File it\n\n<!-- pr-review design id=${D1} -->`));
+});
+
+test("without the fix flow there are no checkboxes to tick", () => {
+  const review = build([finding()], { design: designed([dfinding()]) });
+  for (const c of review.comments) assert.doesNotMatch(c.body, /- \[ \]/);
+});
+
+test("a finding whose fix only replaces the commented lines gets a suggestion block, and no checkbox", () => {
+  const one = build([finding({ suggestion: "  foo(map || %{})" })], { actions: true }).comments[0];
+  assert.ok(one.body.endsWith(`so nil raises.\n\n\`\`\`suggestion\n  foo(map || %{})\n\`\`\`\n\n${COMMENT_MARKER}`));
+  assert.doesNotMatch(one.body, /Fix this/);
+
+  // Over a range, when every line of it is on the diff.
+  const range = build([finding({ line: 12, start_line: 10, suggestion: "a\nb" })], { actions: true }).comments[0];
+  assert.deepEqual([range.start_line, range.line], [10, 12]);
+  assert.match(range.body, /```suggestion\na\nb\n```/);
+
+  // It's GitHub's own feature and needs no run, so it's there with the fix flow off too.
+  assert.match(build([finding({ suggestion: "x" })]).comments[0].body, /```suggestion\nx\n```/);
+});
+
+test("a suggestion that wouldn't replace exactly the commented lines falls back to Fix this", () => {
+  const fallback = (over, opts = { actions: true }) => build([finding(over)], opts).comments[0].body;
+  // The range runs off the diff, so the comment sits on one line and would replace only that.
+  assert.match(fallback({ line: 12, start_line: 5, suggestion: "a\nb" }), /- \[ \] Fix this/);
+  assert.doesNotMatch(fallback({ line: 12, start_line: 5, suggestion: "a\nb" }), /```suggestion/);
+  // Nothing to put in its place.
+  for (const suggestion of ["", null, 4]) assert.doesNotMatch(fallback({ suggestion }), /```suggestion/);
+});
+
+test("a suggestion's text can't close its own fence or carry a marker", () => {
+  const body = build([finding({ suggestion: "x = \"```\"\n<!-- pr-review sha=" + HEAD + " -->" })], { actions: true }).comments[0].body;
+  assert.match(body, /````suggestion\nx = "```"\n````\n/);
+  assert.equal(body.split("<!-- pr-review").length, 2);
+});
+
+test("nothing under .github or in the agent config gets a suggestion or a Fix this", () => {
+  const on = new Map([[".github/workflows/ci.yml", new Set([3])], ["CLAUDE.md", new Set([3])], [".claude/settings.json", new Set([3])]]);
+  for (const path of on.keys()) {
+    const body = build([finding({ path, line: 3, suggestion: "x" })], { actions: true, lines: on }).comments[0].body;
+    assert.doesNotMatch(body, /```suggestion|Fix this/, path);
+  }
+});
+
+test("a finding that ends up in the body has nothing to tick", () => {
+  const review = build([finding({ line: 99, suggestion: "x" }), finding({ severity: "pre_existing", suggestion: "x" })], { actions: true });
+  assert.doesNotMatch(review.body, /```suggestion|Fix this/);
+  assert.doesNotMatch(bodyOnly(build([finding({ suggestion: "x" })], { actions: true })).body, /```suggestion|Fix this/);
+});

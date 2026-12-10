@@ -25,6 +25,8 @@ main(async () => {
     result: result ? JSON.parse(result) : null,
     design: design ? JSON.parse(design) : null,
     threads: designThreads ?? [],
+    // The fix flow needs the App, so its checkboxes are only offered with one.
+    actions: env("PR_REVIEW_ACTIONS") === "true",
     error: readIf(join(dir, "error.txt")).trim(),
     diff: readIf(join(dir, "pr.diff")),
     maxNits: number("PR_REVIEW_MAX_NITS", 5),

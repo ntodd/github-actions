@@ -11,6 +11,14 @@ name: PR review
 #   post    posts one review with each design finding in its own thread,
 #           or a note that the review failed
 #
+# The fix label asks for the actions people picked on the findings:
+#
+#   start   checks the request, takes the label off and reads the threads
+#   fix     Claude, with edit tools, no shell and no GitHub token, turns
+#           the fixes into patches and writes the plans
+#   apply   checks the patches and commits them as the App, opens the
+#           draft pull requests and issues, and answers each thread
+#
 # The jobs check out this repo at job.workflow_sha, the commit the caller
 # pinned, and run its scripts from there. They only run on a run's first
 # attempt: adding the label again is how to retry, and a rerun would
@@ -99,6 +107,18 @@ on:
         description: For the review job, which runs the line review and then the design pass.
         type: number
         default: 45
+      fix-label:
+        description: The label that asks for the actions people picked on the findings, with a ticked box or a reply starting with /fix, /plan, /draft or /file. The run takes it off. It needs app-id.
+        type: string
+        default: apply-fixes
+      rereview-after-fix:
+        description: Ask for a review once a fix commit is pushed, by adding label as the App. The caller's if and trusted-users have to let the App's bot ask.
+        type: boolean
+        default: false
+      app-id:
+        description: A GitHub App's ID. With the APP_PRIVATE_KEY secret it turns the fix flow on. Reviews offer actions on their findings, and the fixes are committed as the App, so CI runs on them.
+        type: string
+        default: ""
       claude-config:
         description: owner/repo holding the Claude Code config to use (CLAUDE.md, skills, REVIEW.md). Empty uses none.
         type: string
@@ -120,6 +140,9 @@ on:
         required: false
       ANTHROPIC_API_KEY:
         required: false
+      APP_PRIVATE_KEY:
+        description: The private key of the App named by app-id.
+        required: false
 
 permissions: {}
 
@@ -133,6 +156,8 @@ jobs:
       pull-requests: write
     outputs:
       run: ${{ steps.start.outputs.run }}
+      fix: ${{ steps.start.outputs.fix }}
+      claude: ${{ steps.start.outputs.claude }}
       head-sha: ${{ steps.start.outputs.head-sha }}
     steps:
       - name: Check the runner
@@ -159,12 +184,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_REVIEW_LABEL: ${{ inputs.label }}
+          PR_REVIEW_FIX_LABEL: ${{ inputs.fix-label }}
+          PR_REVIEW_HAS_APP: ${{ inputs.app-id != '' && secrets.APP_PRIVATE_KEY != '' }}
           PR_REVIEW_TRUSTED_USERS: ${{ inputs.trusted-users }}
           PR_REVIEW_MAX_LINES: ${{ inputs.max-changed-lines }}
           PR_REVIEW_HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
           PR_REVIEW_OUT: ${{ runner.temp }}/pr-review/context
         run: node .pr-review/pr-review/start/index.mjs
-      - if: steps.start.outputs.run == 'true'
+      - if: steps.start.outputs.run == 'true' || steps.start.outputs.fix == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-review-context
@@ -305,5 +332,150 @@ jobs:
           PR_REVIEW_RESULT: ${{ runner.temp }}/pr-review/result
           PR_REVIEW_MAX_NITS: ${{ inputs.max-nits }}
           PR_REVIEW_MAX_FINDINGS: ${{ inputs.max-findings }}
+          PR_REVIEW_ACTIONS: ${{ inputs.app-id != '' }}
           PR_REVIEW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node .pr-review/pr-review/post/index.mjs
+
+  # Claude edits a checkout of the pull request's head. Like the review
+  # job, this one has the Claude credential and nothing else: a read-only
+  # token that never reaches Claude, no shell, and a checkout that keeps no
+  # credentials. What it makes is patches and text, for the apply job to
+  # check.
+  fix:
+    needs: start
+    if: github.run_attempt == '1' && needs.start.result == 'success' && needs.start.outputs.fix == 'true' && needs.start.outputs.claude == 'true'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    steps:
+      # As in the review job: the tools and the config go in and out of
+      # the workspace before the pull request's checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .pr-review
+          persist-credentials: false
+      - if: inputs.claude-config != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.claude-config }}
+          ref: ${{ inputs.claude-config-ref }}
+          path: .pr-review-config
+          persist-credentials: false
+      - name: Move the tools and the config out of the workspace
+        env:
+          HAS_CONFIG: ${{ inputs.claude-config != '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pr-review"
+          mv .pr-review "$RUNNER_TEMP/pr-review/tools"
+          if [ "$HAS_CONFIG" = true ]; then
+            echo "Config at $(git -C .pr-review-config rev-parse HEAD)"
+            mv .pr-review-config "$RUNNER_TEMP/pr-review/config"
+          fi
+      # Crew's image has no node on the PATH. Set up before the pull
+      # request is checked out, and without a cache, so nothing here reads
+      # its package.json.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.start.outputs.head-sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pr-review-context
+          path: ${{ runner.temp }}/pr-review/context
+      - name: Install Claude Code
+        env:
+          CLAUDE_VERSION: ${{ inputs.claude-version }}
+        # Claude Code 2.1.257 is the first that honors
+        # blockReadsOutsideWorkingDirectories, and git 2.38 the first with
+        # safe.bareRepository.
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s -- "$CLAUDE_VERSION"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          at_least() { [ "$(printf '%s\n' "$2" "$3" | sort -V | head -1)" = "$2" ] || { echo "::error::$1 $3 is older than $2."; exit 1; }; }
+          at_least "Claude Code" 2.1.257 "$("$HOME/.local/bin/claude" --version | awk '{print $1}')"
+          at_least git 2.38 "$(git --version | awk '{print $3}')"
+      - name: Fix
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_BASE_URL: ${{ inputs.anthropic-base-url }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ inputs.anthropic-opus-model }}
+          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ inputs.anthropic-sonnet-model }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ inputs.anthropic-haiku-model }}
+          PR_REVIEW_CONTEXT: ${{ runner.temp }}/pr-review/context
+          PR_REVIEW_CONFIG: ${{ runner.temp }}/pr-review/config/${{ inputs.claude-config-path }}
+          PR_REVIEW_CONFIG_NAME: ${{ inputs.claude-config }}
+          PR_REVIEW_MODEL: ${{ inputs.model }}
+          PR_REVIEW_EFFORT: ${{ inputs.effort }}
+          PR_REVIEW_MAX_TURNS: ${{ inputs.max-turns }}
+          PR_REVIEW_MAX_BUDGET: ${{ inputs.max-budget-usd }}
+          PR_REVIEW_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+          PR_REVIEW_OUT: ${{ runner.temp }}/pr-review/fix
+        run: node "$RUNNER_TEMP/pr-review/tools/pr-review/fix/index.mjs"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-review-fix
+          path: ${{ runner.temp }}/pr-review/fix/
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
+
+  # The only job that writes for a fix run. always(), so a fix job that
+  # failed still gets its threads an answer. It checks the head out to
+  # apply the patches to, and runs nothing from it.
+  apply:
+    needs: [start, fix]
+    if: ${{ always() && github.run_attempt == '1' && needs.start.result == 'success' && needs.start.outputs.fix == 'true' }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .pr-review
+          persist-credentials: false
+      - name: Move the tools out of the workspace
+        run: |
+          mkdir -p "$RUNNER_TEMP/pr-review"
+          mv .pr-review "$RUNNER_TEMP/pr-review/tools"
+      # Crew's image has no node on the PATH. Without a cache, so nothing
+      # here reads the pull request's package.json.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.start.outputs.head-sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pr-review-context
+          path: ${{ runner.temp }}/pr-review/context
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: pr-review-fix
+          path: ${{ runner.temp }}/pr-review/fix
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_REVIEW_APP_ID: ${{ inputs.app-id }}
+          PR_REVIEW_APP_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+          PR_REVIEW_CONTEXT: ${{ runner.temp }}/pr-review/context
+          PR_REVIEW_RESULT: ${{ runner.temp }}/pr-review/fix
+          PR_REVIEW_LABEL: ${{ inputs.label }}
+          PR_REVIEW_REREVIEW: ${{ inputs.rereview-after-fix }}
+        run: node "$RUNNER_TEMP/pr-review/tools/pr-review/apply/index.mjs"

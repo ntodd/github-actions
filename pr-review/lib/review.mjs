@@ -4,6 +4,7 @@
 // always a thread of its own, on a changed line or on its file, so it
 // can be answered and resolved.
 
+import { checkboxes, offLimits } from "./actions.mjs";
 import { designMarker, designedMarker, statusMarker } from "./design.mjs";
 
 export const COMMENT_MARKER = "<!-- pr-review -->";
@@ -12,9 +13,6 @@ const SHA_MARKER = /<!-- pr-review sha=([0-9a-f]{40}) -->/g;
 
 const LABELS = { important: "Important", nit: "Nit", pre_existing: "Pre-existing" };
 const ORDER = ["important", "nit", "pre_existing"];
-
-// A comment's text without any of pr-review's markers.
-export const unmarked = (body) => String(body ?? "").replace(MARKER, "").trim();
 
 // The last one: ours always ends the body.
 export function markedSha(body) {
@@ -33,7 +31,7 @@ const quiet = (text) =>
 // Claude's text is posted as is, less anything that looks like a marker,
 // and with its mentions quieted.
 // A suggestion block becomes plain code, so one click can't commit it.
-const clean = (s) =>
+export const clean = (s) =>
   quiet(
     String(s ?? "")
       .replace(MARKER, "")
@@ -54,18 +52,36 @@ function normalize(f) {
     start: f.start_line == null ? null : Number(f.start_line),
     title: clean(f.title),
     body: clean(f.body),
+    // What the commented lines should become, when that's the whole fix.
+    suggestion: typeof f.suggestion === "string" && f.suggestion.trim() ? f.suggestion.replace(MARKER, "").replace(/\n+$/, "") : null,
   };
 }
 
-function inline(f, lines) {
+// GitHub's own suggestion block: one click commits it, with no run. The
+// fence is longer than any run of backticks in the text, so the text
+// can't close it.
+function suggestionBlock(text) {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}suggestion\n${text}\n${fence}`;
+}
+
+function inline(f, lines, actions) {
   const on = lines.get(f.path);
   if (f.severity === "pre_existing" || !on?.has(f.line)) return null;
-  const comment = { path: f.path, line: f.line, side: "RIGHT", body: `**${LABELS[f.severity]}:** ${f.title}\n\n${f.body}\n\n${COMMENT_MARKER}` };
+  const comment = { path: f.path, line: f.line, side: "RIGHT" };
+  // A suggestion replaces exactly the lines the comment is on, so a
+  // range that can't be commented on whole can't carry one.
+  let exact = true;
   if (f.start !== null && f.start < f.line) {
     let whole = true;
     for (let n = f.start; n < f.line; n++) whole &&= on.has(n);
     if (whole) Object.assign(comment, { start_line: f.start, start_side: "RIGHT" });
+    exact = whole;
   }
+  const reach = !offLimits(f.path);
+  const offer = reach && f.suggestion !== null && exact ? suggestionBlock(f.suggestion) : reach && actions ? checkboxes(["fix"]) : "";
+  comment.body = [`**${LABELS[f.severity]}:** ${f.title}`, f.body, offer, COMMENT_MARKER].filter(Boolean).join("\n\n");
   return comment;
 }
 
@@ -74,7 +90,7 @@ const located = (f) => `**${LABELS[f.severity]}** \`${f.path}:${f.line}\`: ${f.t
 // One design finding as a comment: what's wrong, the evidence code has
 // checked, the other way and how big it is. The marker's id is how a
 // later change finds the finding again.
-function designComment(f, lines) {
+function designComment(f, lines, actions) {
   const path = cleanPath(f.path);
   const ev = f.evidence ?? {};
   const detail = clean(ev.detail);
@@ -86,6 +102,7 @@ function designComment(f, lines) {
     proof,
     instead && `**Instead:**${instead.includes("\n") ? "\n\n" : " "}${instead}`,
     `**Size of the change:** ${["small", "medium", "large"].includes(f.size) ? f.size : "medium"}.`,
+    actions && checkboxes(["plan", "draft", "file"]),
     designMarker(f.id),
   ].filter(Boolean);
   const comment = { id: f.id, title: clean(f.title), path, line: null, startLine: null, body: parts.join("\n\n") };
@@ -173,7 +190,7 @@ function body({ summary, headSha, since, counts, offDiff, preExisting, dropped, 
   return parts.join("\n\n");
 }
 
-export function buildReview({ result, design = null, threads = [], lines, headSha, since, maxNits, maxFindings }) {
+export function buildReview({ result, design = null, threads = [], actions = false, lines, headSha, since, maxNits, maxFindings }) {
   const all = (Array.isArray(result.findings) ? result.findings : []).filter((f) => f && typeof f === "object").map(normalize);
   const sorted = ORDER.flatMap((s) => all.filter((f) => f.severity === s));
 
@@ -188,14 +205,14 @@ export function buildReview({ result, design = null, threads = [], lines, headSh
   const comments = [];
   const offDiff = [];
   for (const f of posted.filter((f) => f.severity !== "pre_existing")) {
-    const c = inline(f, lines);
+    const c = inline(f, lines, actions);
     if (c) comments.push(c);
     else offDiff.push(f);
   }
   const preExisting = posted.filter((f) => f.severity === "pre_existing");
 
   const ran = design && !design.error;
-  const designComments = ran && design.mode === "full" ? (design.findings ?? []).filter((f) => f && typeof f === "object").map((f) => designComment(f, lines)) : [];
+  const designComments = ran && design.mode === "full" ? (design.findings ?? []).filter((f) => f && typeof f === "object").map((f) => designComment(f, lines, actions)) : [];
   const anchored = designComments.filter((c) => c.line !== null);
   const common = {
     summary,

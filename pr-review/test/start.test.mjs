@@ -274,3 +274,17 @@ test("a pull request with no design threads doesn't ask GitHub which are resolve
   assert.deepEqual(out.context.designThreads, []);
   assert.ok(!names(gh).includes("resolvedThreads"));
 });
+
+test("earlier findings reach the next review as they were written, without their checkboxes", async () => {
+  const gh = new FakeGitHub({
+    comments: [
+      { id: 1, user: { login: BOT }, path: "lib/a.ex", line: 12, body: `**Important:** Crash\n\nIt crashes.\n\n- [x] Fix this\n\n${COMMENT_MARKER}` },
+      { id: 2, user: { login: BOT }, path: "lib/b.ex", line: 3, body: `**Design:** Loop\n\nWhy.\n\n- [ ] Plan it\n- [x] Draft it\n- [ ] File it\n\n${designMarker(D1)}` },
+      { id: 3, user: { login: BOT }, in_reply_to_id: 2, body: "**Plan**\n\n1. Do it.\n\n<!-- pr-review action=plan -->" },
+    ],
+  });
+  const out = await start(gh);
+  assert.equal(out.context.previous[0].body, "**Important:** Crash\n\nIt crashes.");
+  assert.equal(out.context.designThreads[0].body, "**Design:** Loop\n\nWhy.");
+  assert.deepEqual(out.context.designThreads[0].replies, [{ author: BOT, ours: true, body: "**Plan**\n\n1. Do it." }]);
+});

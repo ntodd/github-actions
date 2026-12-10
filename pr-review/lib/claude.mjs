@@ -21,15 +21,21 @@ export function leaks(output, secrets) {
   return secrets.some((s) => typeof s === "string" && s.length >= 8 && text.includes(s));
 }
 
-export function runClaude({ bin = "claude", cwd, inputDir, systemFile, prompt, schema, model, effort, maxTurns, maxBudget, timeoutMs, env, what = "the review", spawn = nodeSpawn, log = console.log }) {
+// A run that fixes findings edits the checkout. acceptEdits lets Edit and
+// Write reach the working directories and nothing else. They aren't
+// pre-approved either: a bare allow reaches anywhere on disk.
+export const EDIT = { tools: ["Read", "Grep", "Glob", "Edit", "Write"], allowed: [], permissionMode: "acceptEdits" };
+export const READ = { tools: ["Read", "Grep", "Glob"], allowed: [], permissionMode: "dontAsk" };
+
+export function runClaude({ bin = "claude", cwd, inputDir, systemFile, prompt, schema, model, effort, maxTurns, maxBudget, timeoutMs, env, what = "the review", tools = TOOLS, allowed = ALLOWED, permissionMode = "dontAsk", spawn = nodeSpawn, log = console.log }) {
   const args = [
     "-p",
     "--output-format", "json",
     "--json-schema", JSON.stringify(schema),
     "--append-system-prompt-file", systemFile,
-    "--permission-mode", "dontAsk",
-    "--tools", TOOLS.join(","),
-    "--allowedTools", ...ALLOWED,
+    "--permission-mode", permissionMode,
+    "--tools", tools.join(","),
+    ...(allowed.length ? ["--allowedTools", ...allowed] : []),
     "--add-dir", inputDir,
     "--strict-mcp-config",
     "--settings", JSON.stringify(SETTINGS),

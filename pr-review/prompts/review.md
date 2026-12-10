@@ -31,6 +31,6 @@ Your earlier inline findings on this pull request, with their replies. Don't rep
 Return:
 
 - `summary`: two or three sentences on what the pull request does, whether its approach fits the problem, and your overall read. No praise and no filler.
-- `findings`: each with `severity`, `path` (from the repository root), `line` (on the head commit), `start_line` for a range of lines (optional), `title` (one line) and `body` (what's wrong, why it matters, the fix).
+- `findings`: each with `severity`, `path` (from the repository root), `line` (on the head commit), `start_line` for a range of lines (optional), `title` (one line) and `body` (what's wrong, why it matters, the fix). Add `suggestion` only when the whole fix is replacing the lines the finding is on: the exact text that `start_line` through `line` (or `line` alone) should become, with its indentation, and nothing else. It's offered as a one-click commit, so leave it out when the fix touches anything outside those lines, or when you aren't sure the replacement is complete and correct.
 
 An empty findings list is a fine answer when there's nothing real to report.
