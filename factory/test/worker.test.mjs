@@ -177,6 +177,14 @@ test("worker environments exclude privileged credentials and Actions tokens", ()
   assert.equal(env.GH_TOKEN, "read-only");
 });
 
+test("a worker gets the proxy's URL with its key, and no empty URL", () => {
+  const parent = { PATH: "/bin", HOME: "/home/test", ANTHROPIC_API_KEY: "sk-litellm-virtual" };
+  const proxied = workerEnvironment({ ...parent, ANTHROPIC_BASE_URL: "https://litellm.example.com" }, "read-only");
+  assert.equal(proxied.ANTHROPIC_BASE_URL, "https://litellm.example.com");
+  assert.equal(proxied.ANTHROPIC_API_KEY, "sk-litellm-virtual");
+  assert.equal("ANTHROPIC_BASE_URL" in workerEnvironment({ ...parent, ANTHROPIC_BASE_URL: "" }, "read-only"), false);
+});
+
 test("a rerun with another attempt cannot reuse an operation's claimed ownership", async (t) => {
   const f = fixture(t);
   f.args.run = { id: "100", attempt: 2 };

@@ -263,6 +263,21 @@ selected secrets must be appropriate for project code in that job. The private
 file is removed on job cleanup; it is outside the checkout and artifact paths.
 Missing names or malformed bundles produce an issue/PR question before coding.
 
+To send the worker's Claude Code through an Anthropic-compatible proxy such
+as LiteLLM, name it in `.github/factory.yml` and store the proxy's virtual
+key as the `ANTHROPIC_API_KEY` secret:
+
+```yaml
+worker:
+  anthropic-base-url: https://litellm.example.com
+```
+
+It has to be a plain `http(s)` URL without credentials or a query. Only the
+step that runs the worker gets it, and `environment.values` can't set it.
+The mention router calls OpenAI and isn't affected. Reported worker cost is
+Claude Code's own estimate at Anthropic's list prices, not what the proxy
+bills.
+
 ## Verification
 
 ```sh

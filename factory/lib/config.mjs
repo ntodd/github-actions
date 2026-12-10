@@ -53,7 +53,7 @@ export function parseConfig(text) {
   if (!trustedUsers.length) fail("At least one trusted user is required");
   const effort = v.effort ?? "medium";
   if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) fail("Unknown effort level");
-  const worker = fields(v.worker ?? {}, ["model", "max-turns", "claude-config", "git-name", "git-email"], "worker");
+  const worker = fields(v.worker ?? {}, ["model", "anthropic-base-url", "max-turns", "claude-config", "git-name", "git-email"], "worker");
   const router = fields(v.router ?? {}, ["model"], "router");
   const claudeConfig = fields(worker["claude-config"] ?? {}, ["repository", "ref", "path"], "claude-config");
   const budget = fields(v.budget ?? {}, ["automatic-attempts-per-item-per-day", "repeated-failure-limit"], "budget");
@@ -70,6 +70,10 @@ export function parseConfig(text) {
   if (typeof configPath !== "string" || !/^[\w./-]+$/.test(configPath) || configPath.startsWith("/") || configPath.split("/").includes("..")) fail("Invalid Claude config path");
   return freeze({ worker: {
     model: string(worker.model ?? "opus", "worker model", { pattern: /^[a-z\d][a-z\d._:-]*$/i }),
+    // An Anthropic-compatible proxy for the worker's Claude Code. It gets the
+    // model credential, so no userinfo, query or expression rides along.
+    anthropicBaseUrl: worker["anthropic-base-url"] === undefined ? ""
+      : string(worker["anthropic-base-url"], "worker anthropic-base-url", { pattern: /^https?:\/\/[a-z\d](?:[a-z\d.-]*[a-z\d])?(?::\d{1,5})?(?:\/[\w.~\/-]*)?$/i }),
     maxTurns: count(worker["max-turns"], 500, "max-turns", 5000),
     claudeConfig: { repository: string(claudeConfig.repository ?? "ntodd/dotfiles", "Claude config repository", { pattern: /^[\w.-]+\/[\w.-]+$/ }),
       ref: string(claudeConfig.ref ?? "main", "Claude config ref", { pattern: /^[a-z\d][a-z\d._/-]*$/i }), path: configPath },

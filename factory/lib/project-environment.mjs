@@ -122,7 +122,7 @@ export function projectProcessEnvironment(env, readToken, project, phase) {
   if (!["setup", "worker"].includes(phase) || typeof readToken !== "string" || !readToken) fail("Project processes require a read-only token and known phase");
   const keep = ["PATH", "HOME", "TMPDIR", "LANG", "SHELL", "USER", "CI", "GITHUB_ACTIONS", "GITHUB_REPOSITORY", "GITHUB_SHA", "GITHUB_REF", "GITHUB_WORKSPACE"];
   if (phase === "setup") keep.push("GITHUB_ENV", "GITHUB_PATH");
-  else keep.push("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY");
+  else keep.push("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY");
   return { ...Object.fromEntries(keep.filter((key) => env[key]).map((key) => [key, env[key]])),
     ...values(project, 112 * 1024, 200), GH_TOKEN: readToken, ...(phase === "worker" ? { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } : {}) };
 }

@@ -178,3 +178,15 @@ test("the workflow selects secrets before project checkout, keeps them out of cl
   assert.doesNotMatch(upload.with.path, /environment|secret|\*/);
   assert.equal(workflow.jobs.control.outputs.setup, undefined);
 });
+
+test("the worker's Anthropic base URL comes from the claimed config and reaches the step that runs Claude and nothing else", () => {
+  const workflow = parseDocument(readFileSync(new URL("../../.github/workflows/factory-runtime.yml", import.meta.url), "utf8")).toJS();
+  assert.equal(workflow.jobs.control.outputs.anthropic_base_url, "${{ steps.control.outputs.anthropic_base_url }}");
+  const steps = Object.values(workflow.jobs).flatMap((job) => job.steps);
+  const withUrl = steps.filter((s) => /ANTHROPIC_BASE_URL|anthropic_base_url/.test(JSON.stringify(s)));
+  assert.equal(withUrl.length, 1);
+  assert.equal(withUrl[0].name, "Prepare the proposal on Crew");
+  assert.equal(withUrl[0].env.ANTHROPIC_BASE_URL, "${{ needs.control.outputs.anthropic_base_url }}");
+  const control = readFileSync(new URL("../control/index.mjs", import.meta.url), "utf8");
+  assert.match(control, /anthropic_base_url: config\.worker\.anthropicBaseUrl/);
+});
