@@ -16,7 +16,7 @@ const script = join(here, "..", "diagnose", "diagnose.sh");
 // containing FAIL makes it exit 1; one containing EMPTY makes it print nothing.
 const STUB = `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$STUB_LOG"
-env | grep -E '^(ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)=' | sort >> "$STUB_LOG"
+env | grep -E '^(ANTHROPIC_API_KEY|ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN)=' | sort >> "$STUB_LOG"
 prompt="\${!#}"
 echo "edited" >> tracked.txt
 echo "scratch" > untracked.txt
@@ -57,7 +57,7 @@ function run(s, env = {}) {
   return spawnSync("bash", [script, s.promptDir, s.out], {
     cwd: s.project,
     encoding: "utf8",
-    env: { ...process.env, PATH: `${s.bin}:${process.env.PATH}`, STUB_LOG: s.log, ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "oauth", ...env },
+    env: { ...process.env, PATH: `${s.bin}:${process.env.PATH}`, STUB_LOG: s.log, ANTHROPIC_API_KEY: "", ANTHROPIC_BASE_URL: "", CLAUDE_CODE_OAUTH_TOKEN: "oauth", ...env },
   });
 }
 
@@ -75,6 +75,19 @@ test("diagnose.sh writes one answer per prompt and resets the checkout between t
   assert.match(log, /-p --dangerously-skip-permissions --max-turns 60/);
   assert.match(log, /CLAUDE_CODE_OAUTH_TOKEN=oauth/);
   assert.doesNotMatch(log, /ANTHROPIC_API_KEY=/, "an empty API key must not be passed on");
+});
+
+// The workflow sets ANTHROPIC_BASE_URL from an input that defaults to
+// empty, and an empty one mustn't reach Claude Code as a base URL.
+test("diagnose.sh leaves out an empty ANTHROPIC_BASE_URL, and passes a proxy's URL with its key", () => {
+  const s = setup({ d1: "First flake" });
+  assert.equal(run(s).status, 0);
+  assert.doesNotMatch(readFileSync(s.log, "utf8"), /ANTHROPIC_BASE_URL/);
+
+  const proxied = setup({ d1: "First flake" });
+  assert.equal(run(proxied, { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "sk-litellm-virtual", ANTHROPIC_BASE_URL: "https://litellm.example.com" }).status, 0);
+  const env = readFileSync(proxied.log, "utf8").split("\n").filter((l) => /^[A-Z_]+=/.test(l));
+  assert.deepEqual(env, ["ANTHROPIC_API_KEY=sk-litellm-virtual", "ANTHROPIC_BASE_URL=https://litellm.example.com"]);
 });
 
 test("diagnose.sh passes the model, and leaves no file for a failed or empty answer", () => {

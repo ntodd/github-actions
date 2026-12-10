@@ -72,6 +72,10 @@ on:
         description: The model for diagnosis. Empty uses Claude Code's default.
         type: string
         default: ""
+      anthropic-base-url:
+        description: The URL of an Anthropic-compatible proxy (LiteLLM, say) for Claude Code to call instead of Anthropic's API. Pass the proxy's key as the ANTHROPIC_API_KEY secret. Empty calls Anthropic.
+        type: string
+        default: ""
       claude-version:
         description: The Claude Code version to install (stable, latest or a version).
         type: string
@@ -341,6 +345,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_BASE_URL: ${{ inputs.anthropic-base-url }}
           FLAKE_HUNT_MODEL: ${{ inputs.claude-model }}
         run: bash "$GITHUB_WORKSPACE/.flake-hunt/flake-hunt/diagnose/diagnose.sh" "$RUNNER_TEMP/triage/prompts" "$RUNNER_TEMP/diagnoses"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

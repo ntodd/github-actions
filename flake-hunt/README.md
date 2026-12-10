@@ -56,6 +56,11 @@ repo: `gh secret set CLAUDE_CODE_OAUTH_TOKEN -R owner/repo`. An
 `ANTHROPIC_API_KEY` secret works too. Without either, issues go out
 without a diagnosis.
 
+To send Claude Code through an Anthropic-compatible proxy such as LiteLLM,
+set `anthropic-base-url` to the proxy's URL and pass the proxy's virtual
+key as the `ANTHROPIC_API_KEY` secret. Only the step that runs Claude gets
+the URL.
+
 ## Inputs
 
 | Input | Default | |
@@ -72,6 +77,7 @@ without a diagnosis.
 | `max-diagnoses` | `3` | The most new flakes Claude looks at in one hunt. |
 | `claude-model` | Claude Code's default | |
 | `claude-version` | `stable` | The Claude Code version to install. |
+| `anthropic-base-url` | | An Anthropic-compatible proxy for Claude Code to call, with the proxy's key as `ANTHROPIC_API_KEY`. Empty calls Anthropic. |
 | `agent-workflow` | | The repo's [agent-ready](../agent-ready) caller, like `agent-ready.yml`. The new and reopened issues are grouped by likely cause, and each group's first issue gets `agent-label` and a run of it. |
 | `agent-label` | `agent-ready` | |
 | `dry-run` | `auto` | `auto` files issues only on the default branch, and anywhere else writes them to the job summary. Also `always` or `never`. |
