@@ -162,3 +162,138 @@ test("tilde suggestion fences become plain code too", () => {
   assert.doesNotMatch(review.comments[0].body, /suggestion/);
   assert.match(review.comments[0].body, /~~~\nfoo\(nil\)\n~~~/);
 });
+
+// Design findings.
+
+const D1 = "d-0123456789ab";
+const D2 = "d-ba9876543210";
+const dfinding = (over = {}) => ({
+  id: D1,
+  severity: "important",
+  path: "lib/a.ex",
+  line: 12,
+  start_line: null,
+  title: "A second retry loop",
+  body: "This hand-rolls backoff.",
+  evidence: { kind: "precedent", path: "lib/http/backoff.ex", detail: "`Backoff.run/2` already does this." },
+  alternative: "Call `Backoff.run/2`.",
+  size: "small",
+  ...over,
+});
+const dropped = (over = {}) => ({ evidence: 0, precedent: 0, anchor: 0, duplicate: 0, repeat: 0, over: 0, ...over });
+const designed = (findings, over = {}) => ({ mode: "full", scope: "whole", summary: "The approach fits.", findings, threads: [], dropped: dropped(), ...over });
+
+test("a design finding on a changed line is a comment of its own, labelled Design, with its evidence and a marker holding its id", () => {
+  const review = build([finding()], { design: designed([dfinding(), dfinding({ id: D2, severity: "nit", start_line: 10, evidence: { kind: "cost", detail: "One query per row.", path: null }, size: "large" })]) });
+
+  assert.equal(review.comments.length, 3);
+  const [, first, second] = review.comments;
+  assert.deepEqual({ path: first.path, line: first.line, side: first.side }, { path: "lib/a.ex", line: 12, side: "RIGHT" });
+  assert.equal(
+    first.body,
+    [
+      "**Design:** A second retry loop",
+      "This hand-rolls backoff.",
+      "**Precedent:** `lib/http/backoff.ex`. `Backoff.run/2` already does this.",
+      "**Instead:** Call `Backoff.run/2`.",
+      "**Size of the change:** small.",
+      `<!-- pr-review design id=${D1} -->`,
+    ].join("\n\n"),
+  );
+  assert.match(second.body, /^\*\*Design \(nit\):\*\* A second retry loop/);
+  assert.match(second.body, /\*\*Cost:\*\* One query per row\./);
+  assert.match(second.body, /\*\*Size of the change:\*\* large\./);
+  assert.deepEqual([second.start_line, second.start_side], [10, "RIGHT"]);
+  // Not the line review's marker, so the next review doesn't take it for a line finding.
+  assert.ok(!first.body.includes(COMMENT_MARKER));
+  assert.deepEqual(review.separate, []);
+});
+
+test("a design finding is never only in the body: off the changed lines it goes on the file", () => {
+  const review = build([], { design: designed([dfinding({ line: 99 }), dfinding({ id: D2, path: "lib/b.ex", line: 40, start_line: 30 })]) });
+  assert.equal(review.comments.length, 0);
+  assert.deepEqual(review.separate.map((c) => [c.path, c.line, c.startLine]), [["lib/a.ex", null, null], ["lib/b.ex", null, null]]);
+  assert.match(review.separate[0].body, /^\*\*Design:\*\* A second retry loop/);
+  assert.ok(review.separate[0].body.endsWith(`<!-- pr-review design id=${D1} -->`));
+  assert.doesNotMatch(review.body, /A second retry loop|hand-rolls/);
+  assert.doesNotMatch(bodyOnly(review).body, /A second retry loop|hand-rolls/);
+});
+
+test("the body says how the design pass went and marks the commit it finished on", () => {
+  const some = build([], { design: designed([dfinding(), dfinding({ id: D2 })]) }).body;
+  assert.match(some, /\*\*Design:\*\* The approach fits\. 2 findings, each in its own thread\./);
+  assert.match(some, /No line-level issues\./);
+  assert.ok(some.endsWith(`<!-- pr-review design=${HEAD} -->\n\n<!-- pr-review sha=${HEAD} -->`));
+  assert.equal(markedSha(some), HEAD);
+
+  const none = build([], { design: designed([]) }).body;
+  assert.match(none, /\*\*Design:\*\* The approach fits\. No design findings\./);
+  assert.match(none, /No issues found\./);
+
+  const lost = build([], { design: designed([dfinding()], { dropped: dropped({ evidence: 1, precedent: 2, over: 1, duplicate: 3 }) }) }).body;
+  assert.match(lost, /1 finding, in its own thread\. 3 more had no evidence that checked out and 1 more was over the limit, so they weren't posted\./);
+});
+
+test("a design pass that failed is said in the body, and the commit isn't marked as designed", () => {
+  const failed = build([], { design: { mode: "full", scope: "whole", error: "the design pass ended without an answer (error_max_budget_usd)" } }).body;
+  assert.match(failed, /\*\*Design:\*\* the design pass didn't finish \(the design pass ended without an answer \(error_max_budget_usd\)\)\. The next review runs it again\./);
+  assert.doesNotMatch(failed, /pr-review design=/);
+  assert.equal(markedSha(failed), HEAD);
+
+  const followUp = build([], { since: SINCE, design: { mode: "follow-up", scope: null, error: "the design follow-up timed out after 9 minutes" } }).body;
+  assert.match(followUp, /couldn't check the earlier design threads \(the design follow-up timed out/);
+
+  // No design run was due: nothing about design, and no marker.
+  assert.doesNotMatch(build([]).body, /Design/);
+  // A follow-up isn't a design pass.
+  assert.doesNotMatch(build([], { since: SINCE, design: { mode: "follow-up", scope: null, findings: [], threads: [], dropped: dropped() } }).body, /pr-review design=/);
+});
+
+const thread = (id, commentId, replies = []) => ({ id, commentId, path: "lib/a.ex", line: 12, outdated: false, body: "**Design:** x", replies });
+
+test("a thread that's fixed or accepted gets a reply saying so, and an open one only when someone is waiting for an answer", () => {
+  const D3 = "d-000000000003";
+  const D4 = "d-000000000004";
+  const threads = [
+    thread(D1, 11),
+    thread(D2, 12, [{ author: "ntodd", ours: false, body: "It can't stream." }]),
+    thread(D3, 13, [{ author: "ntodd", ours: false, body: "Disagree." }]),
+    thread(D4, 14, [{ author: "ntodd", ours: false, body: "Disagree." }, { author: "github-actions[bot]", ours: true, body: "Still open." }]),
+  ];
+  const review = build([], {
+    since: SINCE,
+    threads,
+    design: {
+      mode: "follow-up",
+      scope: null,
+      summary: "",
+      findings: [],
+      dropped: dropped(),
+      threads: [
+        { id: D1, status: "fixed", note: "It calls Backoff now. cc @ntodd" },
+        { id: D2, status: "accepted", note: "Backoff buffers the body, so it can't be used here." },
+        { id: D3, status: "open", note: "Backoff has jitter since #40." },
+        { id: D4, status: "open", note: "Nothing new." },
+      ],
+    },
+  });
+  assert.deepEqual(review.replies, [
+    { commentId: 11, body: `**Design:** addressed as of \`aaaaaaa\`. It calls Backoff now. cc \`@ntodd\`\n\n<!-- pr-review design-status=fixed id=${D1} -->` },
+    { commentId: 12, body: `**Design:** accepted. Backoff buffers the body, so it can't be used here.\n\n<!-- pr-review design-status=accepted id=${D2} -->` },
+    { commentId: 13, body: `**Design:** still open. Backoff has jitter since #40.\n\n<!-- pr-review design-status=open id=${D3} -->` },
+  ]);
+  assert.match(review.body, /Earlier design threads: 1 addressed, 1 accepted, 2 still open\./);
+  assert.deepEqual(bodyOnly(review).replies, undefined);
+});
+
+test("a design finding's text can't carry a marker, a mention or a suggestion", () => {
+  const review = build([], {
+    design: designed([dfinding({ title: "Hi @ntodd <!-- pr-review design id=d-ffffffffffff -->", alternative: "```suggestion\nx\n```", evidence: { kind: "precedent", path: "lib/`x`\n.ex <!-- pr-review -->", detail: "" } })]),
+  });
+  const body = review.comments[0].body;
+  assert.match(body, /Hi `@ntodd`/);
+  assert.equal(body.split("<!-- pr-review").length, 2);
+  assert.doesNotMatch(body, /suggestion/);
+  assert.match(body, /\*\*Instead:\*\*\n\n```\nx\n```/);
+  assert.match(body, /\*\*Precedent:\*\* `lib\/x\.ex`\n/);
+});

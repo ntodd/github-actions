@@ -17,7 +17,7 @@ function fakeFetch(routes) {
 
 const make = (routes) => {
   const f = fakeFetch(routes);
-  return { gh: client({ token: "t0k", repo: "ntodd/crew", apiUrl: "https://api.test", fetch: f.fetch }), calls: f.calls };
+  return { gh: client({ token: "t0k", repo: "ntodd/crew", apiUrl: "https://api.test", graphqlUrl: "https://graphql.test", fetch: f.fetch }), calls: f.calls };
 };
 
 test("removeLabel says whether it took the label off", async () => {
@@ -72,4 +72,40 @@ test("getPull and comment hit the right endpoints", async () => {
   assert.equal((await gh.getPull(7)).number, 7);
   await gh.comment(7, "hello");
   assert.deepEqual(calls[1].body, { body: "hello" });
+});
+
+test("a design comment goes on a line, or on the file when it has no line", async () => {
+  const { gh, calls } = make([{ method: "POST", match: /\/pulls\/7\/comments$/, reply: { status: 201, body: { id: 9 } } }]);
+  await gh.createComment(7, { commitId: "abc", path: "lib/a.ex", line: 12, startLine: 10, body: "b" });
+  await gh.createComment(7, { commitId: "abc", path: "lib/a.ex", line: 12, body: "b" });
+  await gh.createComment(7, { commitId: "abc", path: "lib/a.ex", line: null, body: "b" });
+  assert.deepEqual(calls.map((c) => c.body), [
+    { commit_id: "abc", path: "lib/a.ex", body: "b", line: 12, side: "RIGHT", start_line: 10, start_side: "RIGHT" },
+    { commit_id: "abc", path: "lib/a.ex", body: "b", line: 12, side: "RIGHT" },
+    { commit_id: "abc", path: "lib/a.ex", body: "b", subject_type: "file" },
+  ]);
+});
+
+test("a reply goes to the thread's first comment", async () => {
+  const { gh, calls } = make([{ method: "POST", match: /\/pulls\/7\/comments\/11\/replies$/, reply: { status: 201, body: { id: 12 } } }]);
+  await gh.reply(7, 11, "Addressed.");
+  assert.deepEqual(calls[0].body, { body: "Addressed." });
+});
+
+test("resolvedThreads pages through the pull request's threads and gives the first comment of each resolved one", async () => {
+  const page = (nodes, next) => ({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: Boolean(next), endCursor: next ?? null }, nodes } } } } });
+  const thread = (id, isResolved) => ({ isResolved, comments: { nodes: [{ databaseId: id }] } });
+  let n = 0;
+  const { gh, calls } = make([{ method: "POST", match: /^https:\/\/graphql\.test$/, reply: () => ({ body: n++ ? page([thread(3, true)]) : page([thread(1, true), thread(2, false)], "c1") }) }]);
+  assert.deepEqual([...(await gh.resolvedThreads(7))], [1, 3]);
+  assert.deepEqual(calls.map((c) => c.body.variables), [
+    { owner: "ntodd", name: "crew", number: 7, after: null },
+    { owner: "ntodd", name: "crew", number: 7, after: "c1" },
+  ]);
+  assert.match(calls[0].body.query, /reviewThreads\(first: 100, after: \$after\)/);
+});
+
+test("a GraphQL answer with errors throws", async () => {
+  const { gh } = make([{ method: "POST", match: /graphql/, reply: { body: { errors: [{ message: "Resource not accessible" }] } } }]);
+  await assert.rejects(gh.resolvedThreads(7), /Resource not accessible/);
 });

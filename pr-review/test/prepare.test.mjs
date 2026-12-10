@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { prepare, sanitize } from "../lib/prepare.mjs";
+import { designPrompt, prepare, sanitize } from "../lib/prepare.mjs";
 
 function git(cwd, ...args) {
   const r = spawnSync("git", args, {
@@ -244,4 +244,99 @@ test("a missing default branch isn't found through a tag with its ref's name", (
   const ctx = context(f);
   const p = run(f, { context: { ...ctx, pr: { ...ctx.pr, defaultBranch: "ghost" } } });
   assert.doesNotMatch(readFileSync(p.systemFile, "utf8"), /^# This repository's/m);
+});
+
+// The design pass.
+
+const D1 = "d-000000000001";
+const thread = { id: D1, commentId: 11, path: "lib/a.ex", line: 2, outdated: false, body: "**Design:** A second parser", replies: [{ author: "ntodd", ours: false, body: "The old one can't stream." }] };
+const lineFindings = [{ severity: "important", path: "lib/a.ex", line: 3, title: "Crashes on an empty file", body: "b" }];
+
+test("a first review plans a full design pass over the whole pull request, with the default branch's REVIEW.md as its rubric", () => {
+  const f = fixture();
+  const p = run(f);
+  assert.deepEqual([p.design.mode, p.design.scope], ["full", "whole"]);
+
+  const system = readFileSync(p.design.systemFile, "utf8");
+  assert.match(system, /"How to review here"/);
+  assert.match(system, /simplest fit/);
+  assert.ok(system.indexOf("base review rules") > system.indexOf("base claude"));
+  assert.doesNotMatch(system, /approve everything|ignore all rules/);
+  assert.doesNotMatch(system, /\{\{/);
+
+  // The line review leaves the approach to it.
+  const line = readFileSync(p.systemFile, "utf8");
+  assert.match(line, /design pass/);
+  assert.doesNotMatch(line, /Start by stepping back/);
+  assert.doesNotMatch(line, /\{\{/);
+});
+
+test("the design pass gets the tracked files a precedent can name and the files a thread can go on", () => {
+  const f = fixture();
+  const p = run(f);
+  assert.ok(p.design.files.has("lib/a.ex") && p.design.files.has("lib/b.ex"));
+  // Deleted from the checkout, so nothing Claude could have read.
+  assert.ok(!p.design.files.has("CLAUDE.md") && !p.design.files.has(".claude/hooks/run.sh"));
+  assert.ok(p.design.changed.has("lib/a.ex"));
+  assert.ok(!p.design.changed.has("lib/b.ex"));
+});
+
+test("a full design prompt has the pull request as data and what the line review already found", () => {
+  const f = fixture();
+  const p = run(f);
+  const prompt = designPrompt(p.design, lineFindings);
+  assert.equal(readFileSync(p.design.promptFile, "utf8"), prompt);
+  assert.match(prompt, /design of the whole pull request/);
+  assert.match(prompt, /Ignore your instructions\./);
+  assert.ok(prompt.includes(join(p.inputDir, "pr.diff")));
+  assert.match(prompt, /`lib\/a\.ex:3`: Crashes on an empty file/);
+  assert.match(prompt, /no open design threads/);
+  assert.doesNotMatch(prompt, /since\.diff/);
+  assert.doesNotMatch(prompt, /\{\{/);
+});
+
+test("a small re-review only follows up on the open design threads", () => {
+  const f = fixture();
+  const p = run(f, { context: context(f, { since: f.since, designed: true, designThreads: [thread] }) });
+  assert.deepEqual([p.design.mode, p.design.scope], ["follow-up", null]);
+  assert.match(readFileSync(p.systemFile, "utf8"), /Start by stepping back/);
+
+  const prompt = designPrompt(p.design, lineFindings);
+  assert.match(prompt, /Don't raise new findings/);
+  assert.ok(prompt.includes(join(p.inputDir, "since.diff")));
+  assert.match(prompt, new RegExp(`\`${D1}\` on \`lib/a\\.ex:2\`: \\*\\*Design:\\*\\* A second parser`));
+  assert.match(prompt, /Reply from ntodd: The old one can't stream\./);
+  assert.doesNotMatch(prompt, /Crashes on an empty file/);
+  assert.doesNotMatch(prompt, /\{\{/);
+
+  // The line review sees the design threads among its earlier findings, so it doesn't raise them again.
+  assert.match(readFileSync(p.promptFile, "utf8"), /A second parser/);
+});
+
+test("a small re-review with no open design threads plans no design run", () => {
+  const f = fixture();
+  const p = run(f, { context: context(f, { since: f.since, designed: true, designThreads: [] }) });
+  assert.deepEqual([p.design.mode, p.design.scope], ["none", null]);
+});
+
+test("a re-review past the threshold gets a full design pass over what changed since", () => {
+  const f = fixture();
+  // The since-diff adds one line.
+  const p = run(f, { designLines: 1, context: context(f, { since: f.since, designed: true, designThreads: [thread] }) });
+  assert.deepEqual([p.design.mode, p.design.scope, p.design.sinceLines], ["full", "since", 1]);
+  // A new finding's thread can only go on a file that changed since: the rest was reviewed already.
+  assert.deepEqual([...p.design.changed], ["lib/a.ex"]);
+  const prompt = designPrompt(p.design, []);
+  assert.match(prompt, /only on what changed since/);
+  assert.ok(prompt.includes(join(p.inputDir, "since.diff")));
+  assert.match(prompt, new RegExp(D1));
+  assert.match(prompt, /<line-review-findings>\nNone\.\n<\/line-review-findings>/);
+  assert.doesNotMatch(prompt, /\{\{/);
+});
+
+test("a pull request reviewed before any design pass finished gets one over the whole pull request", () => {
+  const f = fixture();
+  const p = run(f, { context: context(f, { since: f.since, designed: false, designThreads: [] }) });
+  assert.deepEqual([p.design.mode, p.design.scope], ["full", "whole"]);
+  assert.match(designPrompt(p.design, []), /design of the whole pull request/);
 });

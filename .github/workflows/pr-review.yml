@@ -6,8 +6,10 @@ name: PR review
 #
 #   start   checks the request, takes the label off, finds what's new
 #           since the last review and gathers the earlier findings
-#   review  Claude, with read-only tools and no GitHub token
-#   post    posts one review, or a note that the review failed
+#   review  Claude, with read-only tools and no GitHub token: the line
+#           review, then the design pass when one is due
+#   post    posts one review with each design finding in its own thread,
+#           or a note that the review failed
 #
 # The jobs check out this repo at job.workflow_sha, the commit the caller
 # pinned, and run its scripts from there. They only run on a run's first
@@ -66,8 +68,25 @@ on:
         type: number
         default: 10
       max-turns:
+        description: For the line review and for the design pass, each.
         type: number
         default: 80
+      design-model:
+        description: The model for the design pass. Empty uses model.
+        type: string
+        default: ""
+      design-effort:
+        description: The design pass's effort. Empty uses effort.
+        type: string
+        default: ""
+      design-max-budget-usd:
+        description: Claude Code stops a design pass that would spend more. It's apart from max-budget-usd.
+        type: number
+        default: 10
+      design-rereview-lines:
+        description: A re-review runs the design pass again when at least this many lines (added plus removed) changed since the last review. Under it, a re-review only checks where the earlier design threads stand.
+        type: number
+        default: 300
       max-nits:
         description: The most nits one review posts.
         type: number
@@ -77,9 +96,9 @@ on:
         type: number
         default: 15
       timeout-minutes:
-        description: For the review job.
+        description: For the review job, which runs the line review and then the design pass.
         type: number
-        default: 30
+        default: 45
       claude-config:
         description: owner/repo holding the Claude Code config to use (CLAUDE.md, skills, REVIEW.md). Empty uses none.
         type: string
@@ -233,6 +252,10 @@ jobs:
           PR_REVIEW_EFFORT: ${{ inputs.effort }}
           PR_REVIEW_MAX_TURNS: ${{ inputs.max-turns }}
           PR_REVIEW_MAX_BUDGET: ${{ inputs.max-budget-usd }}
+          PR_REVIEW_DESIGN_MODEL: ${{ inputs.design-model }}
+          PR_REVIEW_DESIGN_EFFORT: ${{ inputs.design-effort }}
+          PR_REVIEW_DESIGN_MAX_BUDGET: ${{ inputs.design-max-budget-usd }}
+          PR_REVIEW_DESIGN_LINES: ${{ inputs.design-rereview-lines }}
           PR_REVIEW_MAX_NITS: ${{ inputs.max-nits }}
           PR_REVIEW_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
           PR_REVIEW_OUT: ${{ runner.temp }}/pr-review/result

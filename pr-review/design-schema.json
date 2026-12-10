@@ -1,0 +1,49 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "findings", "threads"],
+  "properties": {
+    "summary": { "type": "string" },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "path", "line", "title", "body", "evidence", "alternative", "size"],
+        "properties": {
+          "severity": { "enum": ["important", "nit"] },
+          "path": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "start_line": { "type": "integer", "minimum": 1 },
+          "title": { "type": "string" },
+          "body": { "type": "string" },
+          "evidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "detail"],
+            "properties": {
+              "kind": { "enum": ["cost", "precedent"] },
+              "detail": { "type": "string" },
+              "path": { "type": "string" }
+            }
+          },
+          "alternative": { "type": "string" },
+          "size": { "enum": ["small", "medium", "large"] }
+        }
+      }
+    },
+    "threads": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "note"],
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "enum": ["fixed", "accepted", "open"] },
+          "note": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -10,7 +10,8 @@ import { runStart } from "../lib/start.mjs";
 main(async () => {
   const repo = env("GITHUB_REPOSITORY");
   const event = JSON.parse(readFileSync(env("GITHUB_EVENT_PATH"), "utf8"));
-  const gh = client({ token: env("GITHUB_TOKEN"), repo, apiUrl: env("GITHUB_API_URL", "https://api.github.com") });
+  const apiUrl = env("GITHUB_API_URL", "https://api.github.com");
+  const gh = client({ token: env("GITHUB_TOKEN"), repo, apiUrl, graphqlUrl: env("GITHUB_GRAPHQL_URL", `${apiUrl}/graphql`) });
 
   const out = await runStart({
     gh,
@@ -29,10 +30,10 @@ main(async () => {
     return;
   }
 
-  const { pr, since, previous } = out.context;
+  const { pr, since, previous, designThreads } = out.context;
   const dir = env("PR_REVIEW_OUT");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "context.json"), JSON.stringify(out.context, null, 2) + "\n");
   setOutput("head-sha", pr.headSha);
-  console.log(`Reviewing #${pr.number} at ${pr.headSha}, ${since ? `changes since ${since}` : "the whole pull request"}, with ${previous.length} earlier findings.`);
+  console.log(`Reviewing #${pr.number} at ${pr.headSha}, ${since ? `changes since ${since}` : "the whole pull request"}, with ${previous.length} earlier findings and ${designThreads.length} open design threads.`);
 });

@@ -1,9 +1,9 @@
 // The GitHub REST calls pr-review makes, over fetch, so it needs no npm
 // install.
 
-export function client({ token, repo, apiUrl = "https://api.github.com", fetch = globalThis.fetch }) {
-  async function request(method, path, body) {
-    const res = await fetch(`${apiUrl}${path}`, {
+export function client({ token, repo, apiUrl = "https://api.github.com", graphqlUrl = `${apiUrl}/graphql`, fetch = globalThis.fetch }) {
+  async function send(method, url, body) {
+    const res = await fetch(url, {
       method,
       headers: {
         authorization: `Bearer ${token}`,
@@ -21,12 +21,24 @@ export function client({ token, repo, apiUrl = "https://api.github.com", fetch =
     } catch {
       data = { message: text };
     }
+    return { res, data };
+  }
+
+  async function request(method, path, body) {
+    const { res, data } = await send(method, `${apiUrl}${path}`, body);
     if (!res.ok) {
       const err = new Error(`GitHub ${res.status} on ${method} ${path.split("?")[0]}: ${data?.message ?? "no message"}`);
       err.status = res.status;
       throw err;
     }
     return data;
+  }
+
+  // GraphQL answers 200 with the reason in `errors`.
+  async function graphql(query, variables) {
+    const { res, data } = await send("POST", graphqlUrl, { query, variables });
+    if (!res.ok || data?.errors?.length) throw new Error(`GitHub GraphQL ${res.status}: ${data?.errors?.map((e) => e.message).join("; ") || data?.message || "no message"}`);
+    return data.data;
   }
 
   async function all(path) {
@@ -78,6 +90,35 @@ export function client({ token, repo, apiUrl = "https://api.github.com", fetch =
 
     createReview(number, { commitId, body, comments }) {
       return request("POST", `/repos/${repo}/pulls/${number}/reviews`, { commit_id: commitId, event: "COMMENT", body, comments });
+    },
+
+    // One comment in a thread of its own: on a line, or on the file when
+    // it has no line. A review's own comments can't be on a file.
+    createComment(number, { commitId, path, line, startLine, body }) {
+      const where = line == null ? { subject_type: "file" } : { line, side: "RIGHT", ...(startLine != null ? { start_line: startLine, start_side: "RIGHT" } : {}) };
+      return request("POST", `/repos/${repo}/pulls/${number}/comments`, { commit_id: commitId, path, body, ...where });
+    },
+
+    reply(number, commentId, body) {
+      return request("POST", `/repos/${repo}/pulls/${number}/comments/${commentId}/replies`, { body });
+    },
+
+    // The first comment's id of every resolved thread. REST doesn't say
+    // which threads are resolved.
+    async resolvedThreads(number) {
+      const [owner, name] = repo.split("/");
+      const query = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { isResolved comments(first: 1) { nodes { databaseId } } } }
+  } }
+}`;
+      const out = new Set();
+      for (let after = null; ; ) {
+        const threads = (await graphql(query, { owner, name, number, after })).repository.pullRequest.reviewThreads;
+        for (const t of threads.nodes) if (t.isResolved && t.comments.nodes[0]) out.add(t.comments.nodes[0].databaseId);
+        if (!threads.pageInfo.hasNextPage) return out;
+        after = threads.pageInfo.endCursor;
+      }
     },
   };
 }
