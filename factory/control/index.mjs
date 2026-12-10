@@ -101,7 +101,9 @@ main(async () => {
       head: op.target.head ?? op.base.sha, tooling: op.toolingSha, runner: config.runner,
       timeout: config.timeouts.workerMinutes, model: config.worker.model, effort: config.effort,
       config_repository: config.worker.claudeConfig.repository, config_ref: config.worker.claudeConfig.ref,
-      config_path: config.worker.claudeConfig.path, anthropic_base_url: config.worker.anthropicBaseUrl })) setOutput(name, value);
+      config_path: config.worker.claudeConfig.path, anthropic_base_url: config.worker.anthropicBaseUrl,
+      anthropic_opus_model: config.worker.anthropicModels.opus, anthropic_sonnet_model: config.worker.anthropicModels.sonnet,
+      anthropic_haiku_model: config.worker.anthropicModels.haiku })) setOutput(name, value);
     return;
   }
   const write = writeClient({ token, repo, apiUrl }), actions = actionsClient({ token: env.GITHUB_TOKEN, repo, apiUrl });

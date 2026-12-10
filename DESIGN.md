@@ -462,6 +462,8 @@ today, but in-flight operations retain their recorded tooling version.
 
 `worker.anthropic-base-url` points the worker's Claude Code at an
 Anthropic-compatible proxy, with the proxy's key as `ANTHROPIC_API_KEY`.
+`worker.anthropic-opus-model`, `-sonnet-model` and `-haiku-model` are the
+proxy's names for the models Claude Code's aliases stand for.
 
 `environment.values` supplies literal strings to project setup and the
 Claude/test process. Declare secret names separately:
