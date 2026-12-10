@@ -12,7 +12,7 @@ const STUB = `#!/usr/bin/env bash
 {
   printf 'ARG %s\\n' "$@"
   printf 'STDIN %s\\n' "$(cat)"
-  env | grep -E '^(GITHUB_TOKEN|GH_TOKEN|ACTIONS_RUNTIME_TOKEN|INPUT_[A-Z]+|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)=' | sed 's/^/ENV /'
+  env | grep -E '^(GITHUB_TOKEN|GH_TOKEN|ACTIONS_RUNTIME_TOKEN|INPUT_[A-Z]+|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|ANTHROPIC_BASE_URL)=' | sort | sed 's/^/ENV /'
   env | grep -E '^GIT_CONFIG_' | sort | sed 's/^/GIT /'
   git config --get safe.bareRepository | sed 's/^/GITCFG /'
 } > "$STUB_LOG"
@@ -36,6 +36,7 @@ function setup(reply) {
     INPUT_TOKEN: "input",
     CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-secret",
     ANTHROPIC_API_KEY: "",
+    ANTHROPIC_BASE_URL: "",
   };
   return { dir, bin, log, env };
 }
@@ -95,6 +96,20 @@ test("Claude's environment has its own credential and no GitHub or Actions token
   await run(s);
   const env = logged(s).split("\n").filter((l) => l.startsWith("ENV "));
   assert.deepEqual(env, ["ENV CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-secret"]);
+});
+
+// The workflow sets ANTHROPIC_BASE_URL from an input that defaults to
+// empty, and an empty one mustn't reach Claude Code as a base URL.
+test("an empty ANTHROPIC_BASE_URL is left out, and a proxy's URL goes through with its key", async () => {
+  const s = setup(ok);
+  await run(s);
+  assert.ok(!logged(s).includes("ANTHROPIC_BASE_URL"));
+
+  const proxied = setup(ok);
+  Object.assign(proxied.env, { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "sk-litellm-virtual", ANTHROPIC_BASE_URL: "https://litellm.example.com" });
+  await run(proxied);
+  const env = logged(proxied).split("\n").filter((l) => l.startsWith("ENV "));
+  assert.deepEqual(env, ["ENV ANTHROPIC_API_KEY=sk-litellm-virtual", "ENV ANTHROPIC_BASE_URL=https://litellm.example.com"]);
 });
 
 test("a run with no structured output fails and says why", async () => {
